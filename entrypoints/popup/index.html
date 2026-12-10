@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HOLDFLOW</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <h1>HOLDFLOW</h1>
+  <div id="status" role="status"></div>
+  <section id="current"></section>
+  <section>
+    <div>Blocked attempts</div>
+    <div class="count" id="blockCount">0</div>
+    <div class="muted" id="summary"></div>
+    <button class="secondary" id="reset">Reset counter</button>
+  </section>
+  <section>
+    <h2>Block a site or page</h2>
+    <form id="addForm">
+      <input id="patternInput" aria-label="Domain or URL" placeholder="example.com or example.com/page">
+      <button>Add</button>
+    </form>
+    <div class="muted" id="removalNote"></div>
+    <ul id="list"></ul>
+  </section>
+  <section>
+    <h2>Import and export</h2>
+    <textarea id="bulk" rows="4" aria-label="Domains to import" placeholder="One domain per line, or drop a .txt file here"></textarea>
+    <button id="import">Import</button>
+    <button class="secondary" id="export">Export</button>
+  </section>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
