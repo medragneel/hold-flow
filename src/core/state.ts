@@ -1,3 +1,4 @@
+import type { AllowlistedSite } from '../features/allowlist';
 import { blocklistCatalog, type CategoryId } from '../features/blocklists/catalog';
 import { domainOf, isValidPattern } from './patterns';
 
@@ -20,7 +21,8 @@ export interface PendingRemoval {
 }
 
 export interface State {
-  version: 3;
+  version: 4;
+  allowlist: AllowlistedSite[];
   categories: Record<CategoryId, boolean>;
   /** Category -> time at which it may be turned off. */
   pendingCategories: Partial<Record<CategoryId, number>>;
@@ -45,9 +47,11 @@ const defaultCategories = () =>
     blocklistCatalog.map((c) => [c.id, c.enabledByDefault]),
   ) as State['categories'];
 
+/** v2 (or BlockX data) -> current. */
 const withCategories = (old: object): State => ({
-  ...(old as Omit<State, 'version' | 'categories' | 'pendingCategories'>),
-  version: 3,
+  ...(old as Omit<State, 'version' | 'categories' | 'pendingCategories' | 'allowlist'>),
+  version: 4,
+  allowlist: [],
   categories: defaultCategories(),
   pendingCategories: {},
 });
@@ -59,13 +63,18 @@ const withCategories = (old: object): State => ({
 export function loadState(stored: Record<string, unknown>, now: number): State {
   const current = stored[STORAGE_KEY] as { version?: number; sites?: unknown } | undefined;
   if (current !== undefined) {
-    if (!Array.isArray(current?.sites) || (current.version !== 2 && current.version !== 3)) {
+    if (!Array.isArray(current?.sites) || ![2, 3, 4].includes(current.version as number)) {
       throw new Error('Unrecognised HOLDFLOW storage; left untouched');
     }
     if (current.version === 2) return withCategories(current);
     const state = current as State;
-    // Categories added by an update get their default, existing choices stay.
-    return { ...state, categories: { ...defaultCategories(), ...state.categories } };
+    return {
+      ...state,
+      version: 4, // v3 -> v4 only adds the allowlist
+      allowlist: state.allowlist ?? [],
+      // Categories added by an update get their default, existing choices stay.
+      categories: { ...defaultCategories(), ...state.categories },
+    };
   }
 
   // BlockX 1.x. The old keys are read but never deleted, as a fallback.

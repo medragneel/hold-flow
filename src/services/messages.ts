@@ -1,3 +1,4 @@
+import type { Scope } from '../features/allowlist';
 import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
 
 // Hand-written validation: small, and free of the eval-like code that
@@ -9,7 +10,12 @@ export type Message =
   | { action: 'addPattern'; pattern: string }
   | { action: 'requestRemoval' | 'cancelRemoval' | 'removePattern'; pattern: string }
   | { action: 'blockUrl'; url: string; scope: 'site' | 'page' }
-  | { action: 'importPatterns'; patterns: string[] };
+  | { action: 'importText'; text: string }
+  | { action: 'requestAllow'; domain: string; scope: Scope }
+  | { action: 'confirmAllow' | 'removeAllow'; domain: string };
+
+export const MAX_IMPORT_CHARS = 2_000_000;
+export const MAX_IMPORT_ENTRIES = 20_000;
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
@@ -33,8 +39,13 @@ export function isMessage(raw: unknown): raw is Message {
       return isString(m.pattern) && m.pattern.length <= 2048;
     case 'blockUrl':
       return isString(m.url) && (m.scope === 'site' || m.scope === 'page');
-    case 'importPatterns':
-      return Array.isArray(m.patterns) && m.patterns.length <= 20000 && m.patterns.every(isString);
+    case 'importText':
+      return isString(m.text) && m.text.length <= MAX_IMPORT_CHARS;
+    case 'requestAllow':
+      return isString(m.domain) && (m.scope === 'exact' || m.scope === 'subdomains');
+    case 'confirmAllow':
+    case 'removeAllow':
+      return isString(m.domain);
     default:
       return false;
   }

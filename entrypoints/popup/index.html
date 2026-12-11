@@ -29,8 +29,17 @@
     <ul id="list"></ul>
   </section>
   <section>
+    <h2>Exceptions</h2>
+    <form id="allowForm">
+      <input id="allowInput" aria-label="Domain to allow" placeholder="Blocked by mistake? example.com">
+      <button>Allow</button>
+    </form>
+    <label class="muted"><input type="checkbox" id="allowSubdomains"> Include subdomains</label>
+    <ul id="allowlist"></ul>
+  </section>
+  <section>
     <h2>Import and export</h2>
-    <textarea id="bulk" rows="4" aria-label="Domains to import" placeholder="One domain per line, or drop a .txt file here"></textarea>
+    <textarea id="bulk" rows="4" aria-label="Domains to import" placeholder="Domains, hosts or ||domain^ lines, or drop a .txt file here"></textarea>
     <button id="import">Import</button>
     <button class="secondary" id="export">Export</button>
   </section>

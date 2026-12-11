@@ -1,5 +1,6 @@
-import { parseListLines, toDefaultPattern } from '../../core/patterns';
+import { toDefaultPattern } from '../../core/patterns';
 import { blocklistCatalog, type CategoryId } from './catalog';
+import { parseList } from './parser';
 
 export type Lists = Record<CategoryId, string[]>;
 export type ReadFile = (file: string) => Promise<string>;
@@ -17,7 +18,9 @@ export async function loadLists(read: ReadFile): Promise<Lists> {
     blocklistCatalog.map(async ({ id, file }) => {
       let patterns: string[] = [];
       try {
-        patterns = toPatterns(parseListLines(await read(file)));
+        const { entries, rejected } = parseList(await read(file));
+        if (rejected.length) console.warn(`${file}: skipped ${rejected.length} lines`, rejected[0]);
+        patterns = toPatterns(entries);
       } catch (err) {
         console.error(`Could not load ${file}`, err);
       }

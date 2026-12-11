@@ -1,6 +1,5 @@
 import { browser } from 'wxt/browser';
-import { parseListLines } from '../../src/core/patterns';
-import type { Message } from '../../src/services/messages';
+import { MAX_IMPORT_CHARS, type Message } from '../../src/services/messages';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const send = (msg: Message): Promise<any> => browser.runtime.sendMessage(msg);
@@ -44,6 +43,29 @@ function countdown(unlocksAt: number, onConfirm: () => unknown, ticks: (() => vo
   return [label, confirm];
 }
 
+function renderAllowlist(state: any, ticks: (() => void)[]) {
+  const list = $('allowlist');
+  list.textContent = '';
+  for (const { domain, scope, active, unlocksAt, conflicts } of state.allowlist) {
+    const act = (action: 'confirmAllow' | 'removeAllow') => async () => {
+      await send({ action, domain });
+      await render();
+    };
+    const info = el('span', domain);
+    const detail = [
+      scope === 'subdomains' ? 'with subdomains' : 'this domain only',
+      conflicts.length ? `overrides ${conflicts.join(', ')}` : 'nothing blocks it now',
+    ];
+    info.append(el('div', detail.join(' · '), 'muted'));
+    const actions = el('div');
+    if (!active) actions.append(...countdown(unlocksAt, act('confirmAllow'), ticks));
+    actions.append(button(active ? 'Remove' : 'Cancel', act('removeAllow'), 'secondary'));
+    const item = el('li');
+    item.append(info, actions);
+    list.append(item);
+  }
+}
+
 function renderCategories(state: any, ticks: (() => void)[]) {
   const list = $('categories');
   list.textContent = '';
@@ -80,13 +102,14 @@ async function renderState() {
     .reduce((sum: number, c: { count: number }) => sum + c.count, 0);
   $('summary').textContent = `${builtIn} category entries + ${state.sites.length} of yours`;
   $('removalNote').textContent =
-    `Removing an entry or turning off a category takes ${state.removalDelayMinutes} minutes.`;
+    `Removing a block, turning off a category or adding an exception takes ${state.removalDelayMinutes} minutes.`;
 
   const list = $('list');
   list.textContent = '';
   clearInterval(ticker);
   const ticks: (() => void)[] = [];
   renderCategories(state, ticks);
+  renderAllowlist(state, ticks);
 
   for (const { pattern } of state.sites) {
     const item = el('li');
@@ -122,6 +145,14 @@ async function renderCurrentTab() {
     return;
   }
   box.append(el('div', info.host, 'host'));
+  if (info.exception) {
+    box.append(el('div', `Allowed by your exception for ${info.exception}`, 'muted'));
+    box.append(button('Remove exception', async () => {
+      await send({ action: 'removeAllow', domain: info.exception });
+      await render();
+    }));
+    return;
+  }
   if (info.siteBlocked) {
     box.append(el('div', 'This site is already blocked', 'muted'));
     return;
@@ -140,11 +171,14 @@ async function render() {
 }
 
 async function importText(text: string) {
-  const patterns = parseListLines(text);
-  if (!patterns.length) return say('No domains found');
-  const res = await send({ action: 'importPatterns', patterns });
-  if (!res.success) return say('Import failed');
-  say(`Imported ${res.added}, ${res.duplicates} already listed, ${res.invalid} invalid`);
+  if (text.length > MAX_IMPORT_CHARS) return say('That list is too large (limit 2 MB)');
+  const res = await send({ action: 'importText', text });
+  if (!res.success) return say(res.error ?? 'Import failed');
+  const first = res.errors[0];
+  say(
+    `Imported ${res.added}, ${res.duplicates} already listed, ${res.invalid} skipped` +
+      (first ? `. Line ${first.line}: ${first.reason}` : ''),
+  );
   $<HTMLTextAreaElement>('bulk').value = '';
   await render();
 }
@@ -175,7 +209,19 @@ $('addForm').addEventListener('submit', async (e) => {
   if (!res) return;
   if (!res.success) return say(res.error);
   input.value = '';
-  say('');
+  say(res.warning ?? '');
+  await render();
+});
+$('allowForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('allowInput');
+  if (!input.value.trim()) return;
+  const scope = $<HTMLInputElement>('allowSubdomains').checked ? 'subdomains' : 'exact';
+  const res = await send({ action: 'requestAllow', domain: input.value, scope }).catch(fail);
+  if (!res) return;
+  if (!res.success) return say(res.error);
+  input.value = '';
+  say('Exception requested. Confirm it when the timer ends.');
   await render();
 });
 $('reset').addEventListener('click', () => send({ action: 'resetCount' }).then(renderState).catch(fail));

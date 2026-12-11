@@ -1,4 +1,4 @@
-# HOLDFLOW v0.2
+# HOLDFLOW v0.3
 
 ## First-time setup
 1. Copy BlockX's `default-blocklist.txt` to `public/blocklists/adult.txt`, and `icon.png` to `public/`.
@@ -18,7 +18,15 @@
 - [ ] "Block this page only" on a YouTube video leaves other videos open.
 - [ ] Private window: enable "Run in Private Windows" in add-on settings, then confirm blocking.
 - [ ] Turn a category on, check a site in it, and confirm turning it off waits 30 minutes.
+- [ ] Allow a blocked domain: still blocked during the wait, open after confirming.
 - [ ] Drag-and-drop import and export from the popup.
+
+## List formats and exceptions
+- Accepted: one domain or URL per line, hosts lines (`0.0.0.0 site.com`), `||site.com^`.
+- Other filter syntax, including `@@` allow rules, is skipped and reported.
+- Order: exceptions first, then categories, then your own list.
+- An exception covers one domain, or its subdomains too if ticked. It never covers the parent.
+- Exceptions are not exported or imported, so a file cannot skip the waiting period.
 
 ## Notes
 - Keep the add-on ID in `wxt.config.ts`, otherwise users lose their data.

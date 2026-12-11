@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createController } from '../src/core/controller';
 import { createMatcher } from '../src/core/matcher';
-import { parseListLines, toDefaultPattern, toPattern } from '../src/core/patterns';
+import { toDefaultPattern, toPattern } from '../src/core/patterns';
 import { blocklistCatalog } from '../src/features/blocklists/catalog';
+import { parseList } from '../src/features/blocklists/parser';
 import { loadState } from '../src/core/state';
 
 const blocks = (input: string, url: string) => createMatcher([toPattern(input)!]).call(null, url);
@@ -143,7 +144,7 @@ describe('categories', () => {
     const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
     const store = memory({ holdflow: old });
     await start(store).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 3, blockCount: 4, categories: { adult: true } });
+    expect(store.data.holdflow).toMatchObject({ version: 4, blockCount: 4, categories: { adult: true } });
   });
 
   it('falls back to a minimal adult list if the file is unreadable', async () => {
@@ -172,9 +173,95 @@ describe('categories', () => {
   it('ships a non-empty, valid file for every built-in category', () => {
     for (const { id, file } of blocklistCatalog) {
       if (id === 'adult') continue; // copied from BlockX by the developer
-      const lines = parseListLines(readFileSync(`public/${file}`, 'utf8'));
-      expect(lines.length).toBeGreaterThan(0);
-      for (const line of lines) expect(toPattern(line)).not.toBeNull();
+      const { entries, rejected } = parseList(readFileSync(`public/${file}`, 'utf8'));
+      expect(entries.length).toBeGreaterThan(0);
+      expect(rejected).toEqual([]);
     }
+  });
+});
+
+describe('list parser', () => {
+  it('reads plain, hosts and AdGuard lines and removes duplicates', () => {
+    const result = parseList([
+      '\uFEFF# comment', '########', '## Title', '! comment', '[Adblock Plus 2.0]', '',
+      'A.com  # inline', '127.0.0.1 localhost', '::1 ip6-localhost',
+      '0.0.0.0 b.com www.a.com', '||c.com^', '||*.d.com^', '*.e.com',
+      'f.com/page', '*://*.g.com/x*',
+    ].join('\r\n'));
+    expect(result.entries).toEqual(
+      ['A.com', 'b.com', 'c.com', 'd.com', 'e.com', 'f.com/page', '*://*.g.com/x*']);
+    expect(result.duplicates).toBe(1);
+    expect(result.rejected).toEqual([]);
+  });
+
+  it('rejects what it does not understand instead of guessing', () => {
+    const bad = ['@@||a.com^', 'a.com##.ad', '||a.com^$third-party', '||a.com/path^',
+      '/regex/', 'a*.com', '192.168.1.1 router.lan', 'user@a.com', '1.2.3.4', 'not a domain'];
+    const result = parseList(bad.join('\n'));
+    expect(result.entries).toEqual([]);
+    expect(result.rejected.map((r) => r.line)).toEqual(bad.map((_, i) => i + 1));
+  });
+
+  it('keeps @ in a URL path', () => {
+    expect(parseList('tiktok.com/@someone').entries).toEqual(['tiktok.com/@someone']);
+  });
+});
+
+describe('allowlist', () => {
+  async function setup() {
+    const store = memory();
+    let time = 0;
+    const make = () => createController(store, read('bad.com'), () => time);
+    const c = make();
+    await c.ready;
+    const allow = async (domain: string, scope: 'exact' | 'subdomains') => {
+      await c.handle({ action: 'requestAllow', domain, scope });
+      time += 30 * 60_000;
+      await c.handle({ action: 'confirmAllow', domain });
+    };
+    return { c, make, allow };
+  }
+
+  it('does nothing until the wait is over and confirmed', async () => {
+    const { c } = await setup();
+    await c.handle({ action: 'requestAllow', domain: 'bad.com', scope: 'exact' });
+    expect(await c.handle({ action: 'confirmAllow', domain: 'bad.com' })).toMatchObject({ success: false });
+    expect(c.isBlocked('https://bad.com/')).toBe(true);
+  });
+
+  it('exact scope allows one host, not its subdomains or parent', async () => {
+    const { c, allow } = await setup();
+    await allow('ok.bad.com', 'exact');
+    expect(c.isBlocked('https://ok.bad.com/')).toBe(false);
+    expect(c.isBlocked('https://x.ok.bad.com/')).toBe(true);
+    expect(c.isBlocked('https://bad.com/')).toBe(true);
+  });
+
+  it('wins over categories and custom rules, and survives a restart', async () => {
+    const { c, make, allow } = await setup();
+    await allow('bad.com', 'subdomains');
+    const added = await c.handle({ action: 'addPattern', pattern: 'bad.com' });
+    expect(added).toMatchObject({ warning: expect.stringContaining('bad.com') });
+    const restarted = make();
+    await restarted.ready;
+    expect(restarted.isBlocked('https://m.bad.com/')).toBe(false);
+    await restarted.handle({ action: 'removeAllow', domain: 'bad.com' });
+    expect(restarted.isBlocked('https://m.bad.com/')).toBe(true);
+  });
+
+  it('refuses paths and cancels a pending exception when the site is blocked', async () => {
+    const { c } = await setup();
+    const res = await c.handle({ action: 'requestAllow', domain: 'bad.com/page', scope: 'exact' });
+    expect(res).toMatchObject({ success: false });
+    await c.handle({ action: 'requestAllow', domain: 'bad.com', scope: 'exact' });
+    await c.handle({ action: 'addPattern', pattern: 'bad.com' });
+    expect(await c.handle({ action: 'getState' })).toMatchObject({ allowlist: [] });
+  });
+
+  it('imports a hosts file and reports skipped lines', async () => {
+    const { c } = await setup();
+    const res = await c.handle({ action: 'importText', text: '0.0.0.0 h.com\n||i.com^\n@@||j.com^' });
+    expect(res).toMatchObject({ added: 2, invalid: 1 });
+    expect(c.isBlocked('https://i.com/')).toBe(true);
   });
 });

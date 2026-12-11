@@ -51,13 +51,6 @@ export function toDefaultPattern(line: string): string | null {
   return `${p}*`;
 }
 
-export function parseListLines(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#') && !l.startsWith('//'));
-}
-
 export function domainOf(pattern: string): string {
   return (PATTERN_RE.exec(pattern)?.[2] ?? '').replace(/^\*\./, '');
 }

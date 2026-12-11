@@ -1,8 +1,10 @@
-import type { Message } from '../services/messages';
+import { covers, isAllowed, toAllowDomain } from '../features/allowlist';
+import { parseList } from '../features/blocklists/parser';
+import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
 import { blocklistCatalog } from '../features/blocklists/catalog';
 import { loadLists, type Lists, type ReadFile } from '../features/blocklists/loader';
 import { createMatcher, type Matcher } from './matcher';
-import { normalizeHost, toPattern } from './patterns';
+import { domainOf, normalizeHost, toPattern } from './patterns';
 import { LEGACY_KEYS, STORAGE_KEY, loadState, newSite, type State } from './state';
 
 export interface Storage {
@@ -18,21 +20,34 @@ export function createController(
 ) {
   let lists: Lists | null = null;
   let state: State | null = null;
-  let matcher: Matcher = () => false;
+  // One matcher per category, built once: toggling never re-parses a list.
+  let categoryMatchers: [string, Matcher][] = [];
+  let customMatcher: Matcher = () => false;
   let queue: Promise<unknown> = Promise.resolve();
 
   const rebuild = () => {
-    const custom = state?.sites.filter((s) => s.enabled).map((s) => s.pattern) ?? [];
-    // Until settings load (or if they cannot), the default categories apply.
-    const builtIn = blocklistCatalog
-      .filter((c) => state?.categories[c.id] ?? c.enabledByDefault)
-      .flatMap((c) => lists?.[c.id] ?? []);
-    matcher = createMatcher([...builtIn, ...custom]);
+    customMatcher = createMatcher(state?.sites.filter((s) => s.enabled).map((s) => s.pattern) ?? []);
   };
 
+  /** Names of the enabled lists that would block this URL, ignoring exceptions. */
+  function blockedBy(url: string): string[] {
+    // Until settings load (or if they cannot), the default categories apply.
+    const names = categoryMatchers
+      .filter(([id, match]) => {
+        const category = blocklistCatalog.find((c) => c.id === id)!;
+        return (state?.categories[category.id] ?? category.enabledByDefault) && match(url);
+      })
+      .map(([id]) => blocklistCatalog.find((c) => c.id === id)!.name);
+    return customMatcher(url) ? [...names, 'your list'] : names;
+  }
+
+  /** Precedence: exceptions first, then categories, then the user's own list. */
+  const isBlocked = (url: string) =>
+    !isAllowed(state?.allowlist ?? [], url) && blockedBy(url).length > 0;
+
   async function init() {
-    lists = await loadLists(readFile);
-    rebuild(); // defaults protect even if storage fails below
+    lists = await loadLists(readFile); // defaults protect even if storage fails below
+    categoryMatchers = blocklistCatalog.map((c) => [c.id, createMatcher(lists![c.id])]);
     try {
       const loaded = loadState(await storage.get([STORAGE_KEY, ...LEGACY_KEYS]), now());
       state = loaded;
@@ -60,11 +75,20 @@ export function createController(
     return run;
   }
 
-  function add(draft: State, pattern: string): boolean {
-    delete draft.pending[pattern]; // blocking it again cancels a pending removal
-    if (draft.sites.some((s) => s.id === pattern)) return false;
-    draft.sites.push(newSite(pattern, now()));
-    return true;
+  /** Blocking something also cancels a pending removal or exception for it. */
+  function add(draft: State, patterns: string[]): number {
+    const known = new Set(draft.sites.map((s) => s.id));
+    const domains = new Set(patterns.map(domainOf));
+    draft.allowlist = draft.allowlist.filter((e) => e.active || !domains.has(e.domain));
+    let added = 0;
+    for (const pattern of patterns) {
+      delete draft.pending[pattern];
+      if (known.has(pattern)) continue;
+      known.add(pattern);
+      draft.sites.push(newSite(pattern, now()));
+      added++;
+    }
+    return added;
   }
 
   function analyzeUrl(input: string) {
@@ -79,7 +103,7 @@ export function createController(
 
     const full = toPattern(input);
     const pagePattern = full === sitePattern ? null : full;
-    const has = (p: string) => !!state?.sites.some((s) => s.pattern === p);
+    const exception = state?.allowlist.find((e) => e.active && covers(e, url.hostname));
 
     return {
       supported: true as const,
@@ -87,9 +111,10 @@ export function createController(
       host: normalizeHost(url.hostname),
       sitePattern,
       pagePattern,
+      exception: exception?.domain ?? null,
       // Blocked as a whole if even an unrelated path on this host is blocked.
-      siteBlocked: has(sitePattern) || matcher(`${url.origin}/holdflow-probe`),
-      pageBlocked: matcher(input),
+      siteBlocked: isBlocked(`${url.origin}/holdflow-probe`),
+      pageBlocked: isBlocked(input),
     };
   }
 
@@ -100,6 +125,10 @@ export function createController(
         if (!state) throw new Error('Saved settings are unavailable');
         return {
           ...state,
+          allowlist: state.allowlist.map((e) => ({
+            ...e,
+            conflicts: blockedBy(`https://${e.domain}/`),
+          })),
           categoryList: blocklistCatalog.map((c) => ({
             id: c.id,
             name: c.name,
@@ -148,9 +177,50 @@ export function createController(
         }
         if (!pattern) return { success: false, error: 'Invalid domain or URL' };
         const valid = pattern;
-        await commit((d) => add(d, valid));
-        return { success: true, pattern: valid };
+        await commit((d) => add(d, [valid]));
+        const exception = state?.allowlist.find((e) => e.active && covers(e, domainOf(valid)));
+        return {
+          success: true,
+          pattern: valid,
+          warning: exception
+            ? `Saved, but your exception for ${exception.domain} still allows it.`
+            : null,
+        };
       }
+
+      case 'requestAllow': {
+        const domain = toAllowDomain(msg.domain);
+        if (!domain) return { success: false, error: 'Enter a domain only, such as example.com' };
+        return commit((d) => {
+          if (d.allowlist.some((e) => e.domain === domain)) {
+            return { success: false, error: 'Already listed. Remove it first to change it.' };
+          }
+          d.allowlist.push({
+            id: domain,
+            domain,
+            scope: msg.scope,
+            createdAt: now(),
+            unlocksAt: now() + d.removalDelayMinutes * 60_000,
+            active: false,
+          });
+          return { success: true };
+        });
+      }
+
+      case 'confirmAllow':
+        return commit((d) => {
+          const entry = d.allowlist.find((e) => e.domain === msg.domain);
+          if (!entry || now() < entry.unlocksAt) return { success: false, error: 'locked' };
+          entry.active = true;
+          return { success: true };
+        });
+
+      // Removing an exception only adds protection, so it is instant.
+      case 'removeAllow':
+        return commit((d) => {
+          d.allowlist = d.allowlist.filter((e) => e.domain !== msg.domain);
+          return { success: true };
+        });
 
       case 'requestRemoval':
         return commit((d) => {
@@ -178,19 +248,21 @@ export function createController(
           return { success: true };
         });
 
-      case 'importPatterns':
-        return commit((d) => {
-          let added = 0;
-          let duplicates = 0;
-          let invalid = 0;
-          for (const raw of msg.patterns) {
-            const p = toPattern(raw);
-            if (!p) invalid++;
-            else if (add(d, p)) added++;
-            else duplicates++;
-          }
-          return { success: true, added, duplicates, invalid };
-        });
+      case 'importText': {
+        const { entries, duplicates, rejected } = parseList(msg.text);
+        if (entries.length > MAX_IMPORT_ENTRIES) {
+          return { success: false, error: `Too many entries (limit ${MAX_IMPORT_ENTRIES})` };
+        }
+        const patterns = [...new Set(entries.map((e) => toPattern(e)!))];
+        const added = patterns.length ? await commit((d) => add(d, patterns)) : 0;
+        return {
+          success: true,
+          added,
+          duplicates: duplicates + entries.length - added,
+          invalid: rejected.length,
+          errors: rejected.slice(0, 3),
+        };
+      }
 
       case 'resetCount':
         return commit((d) => {
@@ -203,7 +275,7 @@ export function createController(
   return {
     ready,
     handle,
-    isBlocked: (url: string) => matcher(url),
+    isBlocked,
     countBlock: () => commit((d) => void d.blockCount++, false),
   };
 }
