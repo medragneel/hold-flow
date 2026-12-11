@@ -1,7 +1,10 @@
+import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
+
 // Hand-written validation: small, and free of the eval-like code that
 // schema libraries bundle (Firefox add-on review flags it).
 export type Message =
   | { action: 'getState' | 'resetCount' }
+  | { action: 'enableCategory' | 'requestDisableCategory' | 'disableCategory'; category: CategoryId }
   | { action: 'analyzeUrl'; url: string }
   | { action: 'addPattern'; pattern: string }
   | { action: 'requestRemoval' | 'cancelRemoval' | 'removePattern'; pattern: string }
@@ -17,6 +20,10 @@ export function isMessage(raw: unknown): raw is Message {
     case 'getState':
     case 'resetCount':
       return true;
+    case 'enableCategory':
+    case 'requestDisableCategory':
+    case 'disableCategory':
+      return isCategoryId(m.category);
     case 'analyzeUrl':
       return isString(m.url);
     case 'addPattern':

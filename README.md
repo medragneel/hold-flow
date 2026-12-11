@@ -1,7 +1,7 @@
-# HOLDFLOW v0.1
+# HOLDFLOW v0.2
 
 ## First-time setup
-1. Copy `default-blocklist.txt` and `icon.png` from BlockX into `public/`.
+1. Copy BlockX's `default-blocklist.txt` to `public/blocklists/adult.txt`, and `icon.png` to `public/`.
 2. `npm install`
 
 ## Commands
@@ -17,9 +17,10 @@
 - [ ] Navigate inside Reddit (no reload) to a blocked subreddit: it is blocked.
 - [ ] "Block this page only" on a YouTube video leaves other videos open.
 - [ ] Private window: enable "Run in Private Windows" in add-on settings, then confirm blocking.
+- [ ] Turn a category on, check a site in it, and confirm turning it off waits 30 minutes.
 - [ ] Drag-and-drop import and export from the popup.
 
 ## Notes
 - Keep the add-on ID in `wxt.config.ts`, otherwise users lose their data.
 - Manifest V2 is kept on purpose for blocking `webRequest` in Firefox.
-- Not done yet: categories, protection mode switching, daily statistics, onboarding, React/Tailwind UI.
+- Not done yet: protection mode switching, daily statistics, onboarding, React/Tailwind UI.

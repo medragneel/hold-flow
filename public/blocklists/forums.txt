@@ -1,0 +1,2 @@
+# HOLDFLOW starter list: forums. One domain per line.
+4chan.org

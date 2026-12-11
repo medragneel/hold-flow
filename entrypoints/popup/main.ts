@@ -30,17 +30,63 @@ function button(text: string, onClick: () => unknown, className = '') {
 
 let ticker: ReturnType<typeof setInterval> | undefined;
 
+/** A countdown label plus a Confirm button that appears when the wait is over. */
+function countdown(unlocksAt: number, onConfirm: () => unknown, ticks: (() => void)[]) {
+  const label = el('span', '', 'muted');
+  const confirm = button('Confirm', onConfirm);
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((unlocksAt - Date.now()) / 1000));
+    label.textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Ready';
+    confirm.hidden = left > 0;
+  };
+  tick();
+  ticks.push(tick);
+  return [label, confirm];
+}
+
+function renderCategories(state: any, ticks: (() => void)[]) {
+  const list = $('categories');
+  list.textContent = '';
+  for (const { id, name, description, count } of state.categoryList) {
+    const on = state.categories[id];
+    const unlocksAt = state.pendingCategories[id];
+    const act = (action: 'enableCategory' | 'requestDisableCategory' | 'disableCategory') => async () => {
+      await send({ action, category: id });
+      await render();
+    };
+    const info = el('span', name);
+    info.title = description;
+    info.append(el('small', ` ${count} sites · ${on ? 'On' : 'Off'}`, 'muted'));
+    const actions = el('div');
+    if (!on) actions.append(button('Turn on', act('enableCategory')));
+    else if (!unlocksAt) actions.append(button('Turn off', act('requestDisableCategory'), 'secondary'));
+    else {
+      actions.append(
+        ...countdown(unlocksAt, act('disableCategory'), ticks),
+        button('Keep on', act('enableCategory'), 'secondary'),
+      );
+    }
+    const item = el('li');
+    item.append(info, actions);
+    list.append(item);
+  }
+}
+
 async function renderState() {
   const state = await send({ action: 'getState' });
   $('blockCount').textContent = String(state.blockCount);
-  $('summary').textContent = `${state.defaultCount} default entries + ${state.sites.length} of yours`;
+  const builtIn = state.categoryList
+    .filter((c: { id: string }) => state.categories[c.id])
+    .reduce((sum: number, c: { count: number }) => sum + c.count, 0);
+  $('summary').textContent = `${builtIn} category entries + ${state.sites.length} of yours`;
   $('removalNote').textContent =
-    `Removing an entry starts a ${state.removalDelayMinutes}-minute wait.`;
+    `Removing an entry or turning off a category takes ${state.removalDelayMinutes} minutes.`;
 
   const list = $('list');
   list.textContent = '';
   clearInterval(ticker);
   const ticks: (() => void)[] = [];
+  renderCategories(state, ticks);
 
   for (const { pattern } of state.sites) {
     const item = el('li');
@@ -54,16 +100,10 @@ async function renderState() {
     if (!entry) {
       actions.append(button('Remove', () => act('requestRemoval'), 'secondary'));
     } else {
-      const label = el('span', '', 'muted');
-      const confirm = button('Confirm', () => act('removePattern'));
-      const tick = () => {
-        const left = Math.max(0, Math.ceil((entry.unlocksAt - Date.now()) / 1000));
-        label.textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Ready';
-        confirm.hidden = left > 0;
-      };
-      tick();
-      ticks.push(tick);
-      actions.append(label, confirm, button('Keep blocked', () => act('cancelRemoval'), 'secondary'));
+      actions.append(
+        ...countdown(entry.unlocksAt, () => act('removePattern'), ticks),
+        button('Keep blocked', () => act('cancelRemoval'), 'secondary'),
+      );
     }
     item.append(el('span', pattern.replace(/^\*:\/\/(\*\.)?/, '').replace(/\/\*$/, '')), actions);
     list.append(item);

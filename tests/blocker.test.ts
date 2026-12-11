@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createController } from '../src/core/controller';
 import { createMatcher } from '../src/core/matcher';
-import { toDefaultPattern, toPattern } from '../src/core/patterns';
+import { parseListLines, toDefaultPattern, toPattern } from '../src/core/patterns';
+import { blocklistCatalog } from '../src/features/blocklists/catalog';
 import { loadState } from '../src/core/state';
 
 const blocks = (input: string, url: string) => createMatcher([toPattern(input)!]).call(null, url);
@@ -36,6 +38,10 @@ describe('patterns and matching', () => {
   });
 });
 
+/** Reads the real starter lists; only the adult file is faked. */
+const read = (adult: string) => async (file: string) =>
+  file === 'blocklists/adult.txt' ? adult : readFileSync(`public/${file}`, 'utf8');
+
 function memory(initial: Record<string, unknown> = {}) {
   const data = { ...initial };
   return {
@@ -57,7 +63,7 @@ const legacy = {
 describe('storage and removal', () => {
   it('migrates BlockX data without losing or deleting it', async () => {
     const store = memory(legacy);
-    const c = createController(store, async () => 'bad.com');
+    const c = createController(store, read('bad.com'));
     await c.ready;
     const state = store.data.holdflow as ReturnType<typeof loadState>;
     expect(state.sites.map((s) => s.pattern)).toEqual(legacy.customPatterns);
@@ -70,7 +76,7 @@ describe('storage and removal', () => {
   it('enforces the waiting period, including after a restart', async () => {
     const store = memory();
     let time = 0;
-    const start = () => createController(store, async () => '', () => time);
+    const start = () => createController(store, read(''), () => time);
     let c = start();
     const pattern = '*://*.a.com/*';
     await c.handle({ action: 'addPattern', pattern: 'a.com' });
@@ -84,7 +90,7 @@ describe('storage and removal', () => {
 
   it('does not change anything when a write fails', async () => {
     const store = memory();
-    const c = createController(store, async () => '');
+    const c = createController(store, read(''));
     await c.ready;
     store.fail = true;
     await expect(c.handle({ action: 'addPattern', pattern: 'a.com' })).rejects.toThrow();
@@ -94,16 +100,81 @@ describe('storage and removal', () => {
   it('still blocks saved sites if the first write fails', async () => {
     const store = memory(legacy);
     store.fail = true;
-    const c = createController(store, async () => '');
+    const c = createController(store, read(''));
     await c.ready;
     expect(c.isBlocked('https://a.com/')).toBe(true);
   });
 
   it('never overwrites unknown storage, and still blocks defaults', async () => {
     const store = memory({ holdflow: { version: 99 } });
-    const c = createController(store, async () => 'bad.com');
+    const c = createController(store, read('bad.com'));
     await c.ready;
     expect(store.data.holdflow).toEqual({ version: 99 });
     expect(c.isBlocked('https://bad.com/')).toBe(true);
+  });
+});
+
+describe('categories', () => {
+  const start = (store = memory(), time = () => 0, text = 'bad.com') =>
+    createController(store, read(text), time);
+
+  it('starts with only adult content on', async () => {
+    const c = start();
+    await c.ready;
+    expect(c.isBlocked('https://bad.com/')).toBe(true);
+    expect(c.isBlocked('https://facebook.com/')).toBe(false);
+  });
+
+  it('turns on instantly but off only after the wait', async () => {
+    let time = 0;
+    const c = start(memory(), () => time);
+    const category = 'social' as const;
+    await c.handle({ action: 'enableCategory', category });
+    expect(c.isBlocked('https://m.facebook.com/')).toBe(true);
+    expect(await c.handle({ action: 'disableCategory', category })).toMatchObject({ success: false });
+    await c.handle({ action: 'requestDisableCategory', category });
+    expect(await c.handle({ action: 'disableCategory', category })).toMatchObject({ success: false });
+    time = 30 * 60_000;
+    await c.handle({ action: 'disableCategory', category });
+    expect(c.isBlocked('https://facebook.com/')).toBe(false);
+  });
+
+  it('upgrades v0.1 storage and keeps its data', async () => {
+    const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
+    const store = memory({ holdflow: old });
+    await start(store).ready;
+    expect(store.data.holdflow).toMatchObject({ version: 3, blockCount: 4, categories: { adult: true } });
+  });
+
+  it('falls back to a minimal adult list if the file is unreadable', async () => {
+    const c = createController(memory(), async () => { throw new Error('missing'); });
+    await c.ready;
+    expect(c.isBlocked('https://pornhub.com/')).toBe(true);
+  });
+
+  it('gives categories added later their default without losing choices', async () => {
+    const old = { version: 3, sites: [], pending: {}, pendingCategories: {}, blockCount: 0,
+      removalDelayMinutes: 30, categories: { adult: true, social: true } };
+    const store = memory({ holdflow: old });
+    await start(store).ready;
+    expect(store.data.holdflow).toMatchObject({ categories: { social: true, gambling: false } });
+  });
+
+  it('keeps other categories working when one file is unreadable', async () => {
+    const c = createController(memory(), async (file) => {
+      if (file.includes('gaming')) throw new Error('missing');
+      return 'bad.com';
+    });
+    await c.handle({ action: 'enableCategory', category: 'shopping' });
+    expect(c.isBlocked('https://bad.com/')).toBe(true);
+  });
+
+  it('ships a non-empty, valid file for every built-in category', () => {
+    for (const { id, file } of blocklistCatalog) {
+      if (id === 'adult') continue; // copied from BlockX by the developer
+      const lines = parseListLines(readFileSync(`public/${file}`, 'utf8'));
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) expect(toPattern(line)).not.toBeNull();
+    }
   });
 });

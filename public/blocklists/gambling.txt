@@ -1,0 +1,16 @@
+# HOLDFLOW starter list: gambling. One domain per line.
+bet365.com
+1xbet.com
+betway.com
+melbet.com
+linebet.com
+betwinner.com
+mostbet.com
+stake.com
+roobet.com
+pokerstars.com
+888casino.com
+williamhill.com
+unibet.com
+bwin.com
+betclic.fr

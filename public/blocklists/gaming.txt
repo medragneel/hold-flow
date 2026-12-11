@@ -1,0 +1,11 @@
+# HOLDFLOW starter list: gaming. One domain per line.
+steampowered.com
+steamcommunity.com
+epicgames.com
+roblox.com
+miniclip.com
+poki.com
+crazygames.com
+chess.com
+ign.com
+y8.com

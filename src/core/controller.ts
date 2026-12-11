@@ -1,6 +1,8 @@
 import type { Message } from '../services/messages';
+import { blocklistCatalog } from '../features/blocklists/catalog';
+import { loadLists, type Lists, type ReadFile } from '../features/blocklists/loader';
 import { createMatcher, type Matcher } from './matcher';
-import { normalizeHost, parseListLines, toDefaultPattern, toPattern } from './patterns';
+import { normalizeHost, toPattern } from './patterns';
 import { LEGACY_KEYS, STORAGE_KEY, loadState, newSite, type State } from './state';
 
 export interface Storage {
@@ -11,27 +13,25 @@ export interface Storage {
 /** All blocking logic, with no direct dependency on browser APIs. */
 export function createController(
   storage: Storage,
-  loadDefaultText: () => Promise<string>,
+  readFile: ReadFile,
   now: () => number = Date.now,
 ) {
-  let defaults: string[] = [];
+  let lists: Lists | null = null;
   let state: State | null = null;
   let matcher: Matcher = () => false;
   let queue: Promise<unknown> = Promise.resolve();
 
   const rebuild = () => {
     const custom = state?.sites.filter((s) => s.enabled).map((s) => s.pattern) ?? [];
-    matcher = createMatcher([...defaults, ...custom]);
+    // Until settings load (or if they cannot), the default categories apply.
+    const builtIn = blocklistCatalog
+      .filter((c) => state?.categories[c.id] ?? c.enabledByDefault)
+      .flatMap((c) => lists?.[c.id] ?? []);
+    matcher = createMatcher([...builtIn, ...custom]);
   };
 
   async function init() {
-    try {
-      defaults = parseListLines(await loadDefaultText())
-        .map(toDefaultPattern)
-        .filter((p): p is string => !!p);
-    } catch (err) {
-      console.error('Could not load the default blocklist', err);
-    }
+    lists = await loadLists(readFile);
     rebuild(); // defaults protect even if storage fails below
     try {
       const loaded = loadState(await storage.get([STORAGE_KEY, ...LEGACY_KEYS]), now());
@@ -46,14 +46,14 @@ export function createController(
   const ready = init();
 
   /** Writes run one at a time; memory only changes once storage succeeded. */
-  function commit<T>(change: (draft: State) => T): Promise<T> {
+  function commit<T>(change: (draft: State) => T, rulesChanged = true): Promise<T> {
     const run = queue.then(async () => {
       if (!state) throw new Error('Saved settings are unavailable');
       const draft = structuredClone(state);
       const result = change(draft);
       await storage.set({ [STORAGE_KEY]: draft });
       state = draft;
-      rebuild();
+      if (rulesChanged) rebuild();
       return result;
     });
     queue = run.catch(() => {});
@@ -98,7 +98,39 @@ export function createController(
     switch (msg.action) {
       case 'getState':
         if (!state) throw new Error('Saved settings are unavailable');
-        return { ...state, defaultCount: defaults.length };
+        return {
+          ...state,
+          categoryList: blocklistCatalog.map((c) => ({
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            count: lists?.[c.id].length ?? 0,
+          })),
+        };
+
+      // Turning protection on is instant and also cancels a pending turn-off.
+      case 'enableCategory':
+        return commit((d) => {
+          d.categories[msg.category] = true;
+          delete d.pendingCategories[msg.category];
+          return { success: true };
+        });
+
+      case 'requestDisableCategory':
+        return commit((d) => {
+          if (!d.categories[msg.category]) return { success: false };
+          d.pendingCategories[msg.category] ??= now() + d.removalDelayMinutes * 60_000;
+          return { success: true };
+        });
+
+      case 'disableCategory':
+        return commit((d) => {
+          const unlocksAt = d.pendingCategories[msg.category];
+          if (!unlocksAt || now() < unlocksAt) return { success: false, error: 'locked' };
+          d.categories[msg.category] = false;
+          delete d.pendingCategories[msg.category];
+          return { success: true };
+        });
 
       case 'analyzeUrl':
         return analyzeUrl(msg.url);
@@ -172,6 +204,6 @@ export function createController(
     ready,
     handle,
     isBlocked: (url: string) => matcher(url),
-    countBlock: () => commit((d) => void d.blockCount++),
+    countBlock: () => commit((d) => void d.blockCount++, false),
   };
 }

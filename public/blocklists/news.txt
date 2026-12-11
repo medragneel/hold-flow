@@ -1,0 +1,7 @@
+# HOLDFLOW starter list: news. One domain per line.
+9gag.com
+buzzfeed.com
+tmz.com
+cnn.com
+bbc.com
+aljazeera.net

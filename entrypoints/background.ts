@@ -6,8 +6,8 @@ export default defineBackground(() => {
   const url = (path: string) => browser.runtime.getURL(path as '/blocked.html');
   const blockedPage = url('/blocked.html');
 
-  const controller = createController(browser.storage.local, async () => {
-    const res = await fetch(url('/default-blocklist.txt'));
+  const controller = createController(browser.storage.local, async (file) => {
+    const res = await fetch(url(`/${file}`));
     return res.text();
   });
 
@@ -19,8 +19,8 @@ export default defineBackground(() => {
   function decide(details: { url: string; type: string }) {
     if (!controller.isBlocked(details.url)) return {};
     if (details.type === 'main_frame') count();
-    const isDocument = details.type === 'main_frame' || details.type === 'sub_frame';
-    return isDocument ? { redirectUrl: blockedPage } : { cancel: true };
+    // Only a page navigation is redirected; frames, images and scripts are dropped.
+    return details.type === 'main_frame' ? { redirectUrl: blockedPage } : { cancel: true };
   }
 
   // Registered immediately: requests made while the browser is still starting

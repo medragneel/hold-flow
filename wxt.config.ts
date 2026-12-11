@@ -3,7 +3,7 @@ import { defineConfig } from 'wxt';
 
 // Files carried over from BlockX. Building without them would silently ship a
 // blocker with almost nothing to block, so fail loudly instead.
-const REQUIRED = ['public/default-blocklist.txt', 'public/icon.png'];
+const REQUIRED = ['public/blocklists/adult.txt', 'public/icon.png'];
 
 export default defineConfig({
   hooks: {

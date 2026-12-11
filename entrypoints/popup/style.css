@@ -23,4 +23,5 @@ li { display: flex; justify-content: space-between; align-items: center; gap: 8p
   padding: 6px 0; border-top: 1px solid #374151; word-break: break-all; }
 li div { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 li button { margin: 0; padding: 3px 8px; font-size: 12px; }
+#categories { max-height: none; }
 #status:not(:empty) { margin-bottom: 8px; color: #22d3ee; }
