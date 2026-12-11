@@ -1,0 +1,90 @@
+import { useCallback } from 'react';
+import { browser } from 'wxt/browser';
+import { Button, Card } from '../../src/components/ui';
+import { send, useData, type Summary, type UrlInfo } from '../../src/ui/api';
+
+async function load() {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const url = tab?.url ?? '';
+  const [summary, info] = await Promise.all([
+    send<Summary>({ action: 'getSummary' }),
+    send<UrlInfo>({ action: 'analyzeUrl', url }),
+  ]);
+  return { url, summary, info };
+}
+
+function CurrentSite({ url, info, reload }: { url: string; info: UrlInfo; reload: () => void }) {
+  if (!info.supported) return <p className="text-muted">Open a website to block it.</p>;
+
+  const block = (scope: 'site' | 'page') => async () => {
+    await send({ action: 'blockUrl', url, scope });
+    reload();
+  };
+  const status = info.exception
+    ? `Allowed by your exception for ${info.exception}`
+    : info.blockedBy.length ? `Blocked by ${info.blockedBy.join(', ')}` : 'Not blocked';
+
+  return (
+    <>
+      <div className="break-all text-base font-semibold">{info.host}</div>
+      <p className="mb-3 text-muted">{status}</p>
+      <div className="flex flex-wrap gap-2">
+        {info.exception ? (
+          <Button onClick={async () => {
+            await send({ action: 'removeAllow', domain: info.exception! });
+            reload();
+          }}>Remove exception</Button>
+        ) : (
+          <>
+            {!info.siteBlocked && <Button onClick={block('site')}>Block site</Button>}
+            {!info.pageBlocked && info.pagePattern && (
+              <Button quiet onClick={block('page')}>Block this page</Button>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function App() {
+  const { data, error, reload } = useData(useCallback(load, []));
+
+  return (
+    <main className="w-[340px] space-y-3 p-4">
+      <header className="flex items-center justify-between">
+        <h1 className="text-sm font-bold tracking-[0.2em]">HOLDFLOW</h1>
+        {data && (
+          <span className="rounded-full border border-line px-2 py-0.5 text-xs text-good">
+            Protected · {data.summary.removalDelayMinutes} min
+          </span>
+        )}
+      </header>
+
+      {error && <p role="alert" className="text-danger">Could not reach your settings. Restart Firefox and try again.</p>}
+      {!data && !error && <p className="text-muted">Loading…</p>}
+
+      {data && (
+        <>
+          <Card><CurrentSite url={data.url} info={data.info} reload={reload} /></Card>
+          <Card>
+            <div className="flex justify-between">
+              <div>
+                <div className="text-2xl font-semibold text-good">{data.summary.blockCount}</div>
+                <div className="text-xs text-muted">blocked attempts</div>
+              </div>
+              <div className="text-right">
+                <div className="text-2xl font-semibold">{data.summary.activeCategories.length}</div>
+                <div className="text-xs text-muted">categories on · {data.summary.siteCount} own sites</div>
+              </div>
+            </div>
+          </Card>
+          <Button quiet onClick={async () => {
+            await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
+            window.close();
+          }}>Open dashboard</Button>
+        </>
+      )}
+    </main>
+  );
+}

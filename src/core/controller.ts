@@ -4,7 +4,7 @@ import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
 import { blocklistCatalog } from '../features/blocklists/catalog';
 import { loadLists, type Lists, type ReadFile } from '../features/blocklists/loader';
 import { createMatcher, type Matcher } from './matcher';
-import { domainOf, normalizeHost, toPattern } from './patterns';
+import { domainOf, normalizeHost, prettyPattern, toPattern } from './patterns';
 import { LEGACY_KEYS, STORAGE_KEY, loadState, newSite, type State } from './state';
 
 export interface Storage {
@@ -112,6 +112,7 @@ export function createController(
       sitePattern,
       pagePattern,
       exception: exception?.domain ?? null,
+      blockedBy: exception ? [] : blockedBy(input),
       // Blocked as a whole if even an unrelated path on this host is blocked.
       siteBlocked: isBlocked(`${url.origin}/holdflow-probe`),
       pageBlocked: isBlocked(input),
@@ -133,9 +134,40 @@ export function createController(
             id: c.id,
             name: c.name,
             description: c.description,
+            source: c.source,
             count: lists?.[c.id].length ?? 0,
           })),
         };
+
+      // Small answer for the popup, which must stay fast with large lists.
+      case 'getSummary':
+        if (!state) throw new Error('Saved settings are unavailable');
+        return {
+          blockCount: state.blockCount,
+          siteCount: state.sites.length,
+          activeCategories: blocklistCatalog.filter((c) => state!.categories[c.id]).map((c) => c.name),
+          removalDelayMinutes: state.removalDelayMinutes,
+        };
+
+      case 'searchDomains': {
+        const query = msg.query.trim().toLowerCase();
+        if (query.length < 2) return { matches: [], total: 0 };
+        const matches: { entry: string; list: string; enabled: boolean }[] = [];
+        let total = 0;
+        const scan = (patterns: string[], list: string, enabled: boolean) => {
+          for (const pattern of patterns) {
+            const entry = prettyPattern(pattern);
+            if (!entry.toLowerCase().includes(query)) continue;
+            total++;
+            if (matches.length < 50) matches.push({ entry, list, enabled });
+          }
+        };
+        scan(state?.sites.map((s) => s.pattern) ?? [], 'Your sites', true);
+        for (const c of blocklistCatalog) {
+          scan(lists?.[c.id] ?? [], c.name, !!state?.categories[c.id]);
+        }
+        return { matches, total };
+      }
 
       // Turning protection on is instant and also cancels a pending turn-off.
       case 'enableCategory':

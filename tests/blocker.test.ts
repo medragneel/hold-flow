@@ -265,3 +265,22 @@ describe('allowlist', () => {
     expect(c.isBlocked('https://i.com/')).toBe(true);
   });
 });
+
+describe('dashboard data', () => {
+  it('summarises without sending the whole list', async () => {
+    const c = createController(memory(), read('bad.com'));
+    await c.handle({ action: 'addPattern', pattern: 'mine.com' });
+    expect(await c.handle({ action: 'getSummary' })).toEqual({
+      blockCount: 0, siteCount: 1, activeCategories: ['Adult content'], removalDelayMinutes: 30,
+    });
+  });
+
+  it('searches which list holds a domain, and says why a page is blocked', async () => {
+    const c = createController(memory(), read('bad.com'));
+    expect(await c.handle({ action: 'searchDomains', query: 'faceb' })).toEqual({
+      total: 1, matches: [{ entry: 'facebook.com', list: 'Social media', enabled: false }],
+    });
+    expect(await c.handle({ action: 'analyzeUrl', url: 'https://bad.com/' }))
+      .toMatchObject({ blockedBy: ['Adult content'] });
+  });
+});

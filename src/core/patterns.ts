@@ -51,6 +51,10 @@ export function toDefaultPattern(line: string): string | null {
   return `${p}*`;
 }
 
+/** `*://*.site.com/*` -> `site.com`, for display. */
+export const prettyPattern = (p: string): string =>
+  p.replace(/^\*:\/\/(\*\.)?/, '').replace(/\/?\*$/, '');
+
 export function domainOf(pattern: string): string {
   return (PATTERN_RE.exec(pattern)?.[2] ?? '').replace(/^\*\./, '');
 }

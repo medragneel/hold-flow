@@ -1,0 +1,24 @@
+@import 'tailwindcss';
+@source '../../entrypoints';
+@source '../components';
+
+:root {
+  color-scheme: light dark;
+  --bg: #f9fafb; --surface: #ffffff; --line: #e5e7eb; --text: #111827;
+  --muted: #4b5563; --accent: #4f46e5; --good: #15803d; --danger: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111827; --surface: #1f2937; --line: #374151; --text: #f9fafb;
+    --muted: #9ca3af; --accent: #4f46e5; --good: #22c55e; --danger: #f87171;
+  }
+}
+@theme inline {
+  --color-bg: var(--bg); --color-surface: var(--surface); --color-line: var(--line);
+  --color-text: var(--text); --color-muted: var(--muted); --color-accent: var(--accent);
+  --color-good: var(--good); --color-danger: var(--danger);
+}
+body { @apply bg-bg text-text font-sans text-sm; }
+:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+button:not(:disabled) { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

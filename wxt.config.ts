@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'wxt';
 
 // Files carried over from BlockX. Building without them would silently ship a
@@ -6,6 +7,8 @@ import { defineConfig } from 'wxt';
 const REQUIRED = ['public/blocklists/adult.txt', 'public/icon.png'];
 
 export default defineConfig({
+  modules: ['@wxt-dev/module-react'],
+  vite: () => ({ plugins: [tailwindcss()] }),
   hooks: {
     'build:before': () => {
       const missing = REQUIRED.filter((f) => !existsSync(f));
