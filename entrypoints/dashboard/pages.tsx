@@ -5,6 +5,7 @@ import { DELAY_OPTIONS, MAX_GOAL_LENGTH, formatDelay, type ProtectionMode } from
 import { MAX_IMPORT_CHARS, type Message } from '../../src/services/messages';
 import { isMinutes, MAX_MINUTES, MIN_MINUTES, PRESETS } from '../../src/features/focus';
 import { blocklistCatalog, type CategoryId } from '../../src/features/blocklists/catalog';
+import { DAY_NAMES, MAX_NAME_LENGTH, formatTime, parseTime } from '../../src/features/schedule';
 import { send, useNow, type DashboardState, type ReplyWith } from '../../src/ui/api';
 
 interface Props {
@@ -445,6 +446,104 @@ export function Focus({ state, reload }: Props) {
           ))}
         </ul>
         <Notice text={state.focusHistory.length ? '' : 'No sessions yet'} />
+      </Card>
+    </>
+  );
+}
+
+const DAY_PRESETS: [string, number[]][] = [
+  ['Every day', [0, 1, 2, 3, 4, 5, 6]],
+  ['Mon to Fri', [1, 2, 3, 4, 5]],
+  ['Sun to Thu', [0, 1, 2, 3, 4]],
+  ['Fri and Sat', [5, 6]],
+  ['Sat and Sun', [6, 0]],
+];
+
+export function Schedules({ state, reload }: Props) {
+  const act = useAction(reload);
+  const [name, setName] = useState('');
+  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [start, setStart] = useState('09:00');
+  const [end, setEnd] = useState('17:00');
+  const [picked, setPicked] = useState<CategoryId[]>(['social']);
+  const [notice, setNotice] = useState('');
+  const names = Object.fromEntries(state.categoryList.map((c) => [c.id, c.name]));
+  const toggleDay = (d: number) => setDays((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d]));
+  const toggleCat = (id: CategoryId) => setPicked((p) => (p.includes(id) ? p.filter((c) => c !== id) : [...p, id]));
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    const s = parseTime(start);
+    const t = parseTime(end);
+    if (!days.length) return setNotice('Choose at least one day');
+    if (s === null || t === null) return setNotice('Choose a start and end time');
+    if (s === t) return setNotice('Start and end must differ');
+    if (!picked.length) return setNotice('Choose at least one category');
+    setNotice('');
+    try {
+      await act({ action: 'addSchedule', name, days, start: s, end: t, categories: picked });
+      setName('');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not save');
+    }
+  };
+
+  return (
+    <>
+      <Card title="New schedule">
+        <form onSubmit={add} className="space-y-3">
+          <input className={`${inputClass} w-full`} aria-label="Schedule name" placeholder="Name (for example, Work hours)"
+            maxLength={MAX_NAME_LENGTH} value={name} onChange={(e) => setName(e.target.value)} />
+          <fieldset>
+            <legend className="mb-1 text-muted">Days</legend>
+            <div className="mb-1 flex flex-wrap gap-1">
+              {DAY_PRESETS.map(([label, d]) => (
+                <button key={label} type="button" onClick={() => setDays(d)} className="rounded-lg border border-line px-2 py-0.5 text-xs">
+                  {label}
+                </button>
+              ))}
+            </div>
+            {DAY_NAMES.map((n, d) => (
+              <label key={n} className="mr-3 inline-block py-0.5">
+                <input type="checkbox" checked={days.includes(d)} onChange={() => toggleDay(d)} /> {n}
+              </label>
+            ))}
+          </fieldset>
+          <div className="flex flex-wrap items-center gap-3 text-muted">
+            <label>From <input type="time" className={inputClass} value={start} onChange={(e) => setStart(e.target.value)} /></label>
+            <label>To <input type="time" className={inputClass} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+          </div>
+          <p className="text-xs text-muted">An end time before the start time runs past midnight into the next day.</p>
+          <fieldset>
+            <legend className="mb-1 text-muted">Block during this time</legend>
+            {blocklistCatalog.map((c) => (
+              <label key={c.id} className="mr-4 inline-block py-0.5">
+                <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggleCat(c.id)} /> {c.name}
+              </label>
+            ))}
+          </fieldset>
+          <Button type="submit">Add schedule</Button>
+        </form>
+        <Notice text={notice} />
+        <p className="mt-2 text-xs text-muted">
+          Times follow this computer's clock and time zone. Schedules can be added or removed but not edited, so a change can never weaken protection without the wait.
+        </p>
+      </Card>
+      <Card title="Your schedules">
+        <ul>
+          {state.schedules.map((s) => (
+            <Row key={s.id} title={`${s.name} · ${s.active ? 'Active now' : 'Inactive'}`}
+              detail={`${s.days.map((d) => DAY_NAMES[d]).join(' ')} · ${formatTime(s.start)} to ${formatTime(s.end)} · ${s.categories.map((c) => names[c]).join(', ')}`}>
+              {s.removalUnlocksAt !== null && (
+                <Countdown until={s.removalUnlocksAt} onConfirm={() => act({ action: 'removeSchedule', id: s.id })} />
+              )}
+              {s.removalUnlocksAt === null
+                ? <Button quiet onClick={() => act({ action: 'requestRemoveSchedule', id: s.id })}>Remove</Button>
+                : <Button quiet onClick={() => act({ action: 'cancelRemoveSchedule', id: s.id })}>Cancel</Button>}
+            </Row>
+          ))}
+        </ul>
+        <Notice text={state.schedules.length ? '' : 'No schedules'} />
       </Card>
     </>
   );

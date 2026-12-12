@@ -1,5 +1,6 @@
 import { covers, isAllowed, toAllowDomain } from '../features/allowlist';
 import { HISTORY_LIMIT, isActive, remainingMs, type FocusSession } from '../features/focus';
+import { MAX_SCHEDULES, isScheduleActive } from '../features/schedule';
 import { weakens, type Protection } from '../features/protection';
 import { parseList } from '../features/blocklists/parser';
 import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
@@ -40,7 +41,8 @@ export function createController(
         const on = state?.categories[category.id] ?? category.enabledByDefault;
         // A focus session blocks its categories even if they are normally off.
         const inSession = isActive(state?.focusSession, now()) && state!.focusSession!.categories.includes(category.id);
-        return (on || inSession) && match(url);
+        const scheduled = !!state?.schedules.some((s) => s.categories.includes(category.id) && isScheduleActive(s, now()));
+        return (on || inSession || scheduled) && match(url);
       })
       .map(([id]) => blocklistCatalog.find((c) => c.id === id)!.name);
     return customMatcher(url) ? [...names, 'your list'] : names;
@@ -148,6 +150,7 @@ export function createController(
       d.pendingCategories[id] = now();
     }
     for (const entry of d.allowlist) entry.unlocksAt = Math.min(entry.unlocksAt, now());
+    for (const s of d.schedules) if (s.removalUnlocksAt !== null) s.removalUnlocksAt = now();
   }
 
   function analyzeUrl(input: string) {
@@ -189,6 +192,7 @@ export function createController(
           ...state,
           focus: focusView(state),
           locked: locked(state),
+          schedules: state.schedules.map((s) => ({ ...s, active: isScheduleActive(s, now()) })),
           allowlist: state.allowlist.map((e) => ({
             ...e,
             conflicts: blockedBy(`https://${e.domain}/`),
@@ -212,11 +216,49 @@ export function createController(
           removalDelayMinutes: state.removalDelayMinutes,
           protectionMode: state.protectionMode,
           onboardingCompleted: state.onboardingCompleted,
+          activeSchedules: state.schedules.filter((s) => isScheduleActive(s, now())).map((s) => s.name),
           focus: focusView(state),
         };
 
       case 'getGoal':
         return { goal: state?.goal ?? '', focus: state ? focusView(state) : null };
+
+      case 'addSchedule':
+        return commit((d) => {
+          if (d.schedules.length >= MAX_SCHEDULES) return { success: false, error: `Up to ${MAX_SCHEDULES} schedules` };
+          d.schedules.push({
+            id: crypto.randomUUID(), name: msg.name.trim() || 'Schedule', days: [...msg.days].sort(),
+            start: msg.start, end: msg.end, categories: [...new Set(msg.categories)],
+            createdAt: now(), removalUnlocksAt: null,
+          });
+          return { success: true };
+        }, false);
+
+      case 'requestRemoveSchedule':
+        return commit((d) => {
+          if (locked(d)) return LOCKED;
+          const s = d.schedules.find((x) => x.id === msg.id);
+          if (!s) return { success: false, error: 'No such schedule' };
+          if (!waitMs(d)) d.schedules = d.schedules.filter((x) => x.id !== msg.id);
+          else s.removalUnlocksAt ??= now() + waitMs(d);
+          return { success: true };
+        }, false);
+
+      case 'cancelRemoveSchedule':
+        return commit((d) => {
+          const s = d.schedules.find((x) => x.id === msg.id);
+          if (s) s.removalUnlocksAt = null;
+          return { success: true };
+        }, false);
+
+      case 'removeSchedule':
+        return commit((d) => {
+          if (locked(d)) return LOCKED;
+          const s = d.schedules.find((x) => x.id === msg.id);
+          if (!s || s.removalUnlocksAt === null || now() < s.removalUnlocksAt) return { success: false, error: 'locked' };
+          d.schedules = d.schedules.filter((x) => x.id !== msg.id);
+          return { success: true };
+        }, false);
 
       case 'startFocus':
         return commit((d) => {

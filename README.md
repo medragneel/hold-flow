@@ -1,4 +1,4 @@
-# HOLDFLOW v0.6
+# HOLDFLOW v0.7
 
 ## First-time setup
 1. Copy BlockX's `default-blocklist.txt` to `public/blocklists/adult.txt`, and `icon.png` to `public/`.
@@ -24,6 +24,9 @@
 - [ ] Set a goal, visit a blocked site: the goal and breathing exercise show.
 - [ ] Start a 5-minute focus session blocking a normally-off category: its sites are blocked, and open again when time is up (also after restarting Firefox mid-session).
 - [ ] Strict mode: during a session, "Remove", "Turn off", Pause and End early all refuse.
+- [ ] Add a schedule covering the current time for a normally-off category: its sites are blocked now, and the popup shows "Schedule active". Change the time so it is outside the window: open again.
+- [ ] A schedule that runs past midnight (for example 22:00 to 06:00) blocks late at night and in the early morning, and starts on the day you ticked.
+- [ ] Removing a schedule waits for the delay in Protected mode; Strict mode refuses during a focus session.
 - [ ] "Open dashboard" from the popup; import a file and export from My sites.
 
 ## List formats and exceptions
@@ -36,4 +39,5 @@
 ## Notes
 - Keep the add-on ID in `wxt.config.ts`, otherwise users lose their data.
 - Manifest V2 is kept on purpose for blocking `webRequest` in Firefox.
-- Not done yet: schedules, daily statistics.
+- Schedules use this computer's clock and time zone. They can be added or removed, not edited, so a change cannot weaken protection without the wait.
+- Not done yet: daily statistics, automated list updates.

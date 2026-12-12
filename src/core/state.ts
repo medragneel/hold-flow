@@ -1,4 +1,5 @@
 import type { AllowlistedSite } from '../features/allowlist';
+import type { Schedule } from '../features/schedule';
 import type { FocusRecord, FocusSession } from '../features/focus';
 import type { Protection, ProtectionMode } from '../features/protection';
 import { blocklistCatalog, type CategoryId } from '../features/blocklists/catalog';
@@ -23,7 +24,8 @@ export interface PendingRemoval {
 }
 
 export interface State {
-  version: 6;
+  version: 7;
+  schedules: Schedule[];
   focusSession: FocusSession | null;
   focusHistory: FocusRecord[];
   protectionMode: ProtectionMode;
@@ -58,7 +60,8 @@ const defaultCategories = () =>
 
 /** What v5 adds. Existing users are not sent through first-run setup. */
 const settings = (onboardingCompleted: boolean) => ({
-  version: 6 as const,
+  version: 7 as const,
+  schedules: [] as Schedule[],
   focusSession: null as FocusSession | null,
   focusHistory: [] as FocusRecord[],
   protectionMode: 'protected' as ProtectionMode,
@@ -83,7 +86,7 @@ const withCategories = (old: object, onboarded: boolean): State => ({
 export function loadState(stored: Record<string, unknown>, now: number): State {
   const current = stored[STORAGE_KEY] as { version?: number; sites?: unknown } | undefined;
   if (current !== undefined) {
-    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5, 6].includes(current.version as number)) {
+    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5, 6, 7].includes(current.version as number)) {
       throw new Error('Unrecognised HOLDFLOW storage; left untouched');
     }
     if (current.version === 2) return withCategories(current, true);
@@ -91,7 +94,8 @@ export function loadState(stored: Record<string, unknown>, now: number): State {
     return {
       ...((current.version ?? 0) >= 5 ? {} : settings(true)),
       ...state,
-      version: 6,
+      version: 7,
+      schedules: state.schedules ?? [],
       focusSession: state.focusSession ?? null,
       focusHistory: state.focusHistory ?? [],
       allowlist: state.allowlist ?? [],

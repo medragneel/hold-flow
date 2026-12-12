@@ -1,3 +1,4 @@
+import { isScheduleInput } from '../features/schedule';
 import { isMinutes } from '../features/focus';
 import { MAX_GOAL_LENGTH, isProtection, type ProtectionMode } from '../features/protection';
 import type { Scope } from '../features/allowlist';
@@ -9,6 +10,8 @@ export type Message =
   | { action: 'getState' | 'getSummary' | 'resetCount' }
   | { action: 'searchDomains'; query: string }
   | { action: 'getGoal' | 'confirmProtection' | 'cancelProtection' }
+  | { action: 'requestRemoveSchedule' | 'cancelRemoveSchedule' | 'removeSchedule'; id: string }
+  | { action: 'addSchedule'; name: string; days: number[]; start: number; end: number; categories: CategoryId[] }
   | { action: 'pauseFocus' | 'resumeFocus' | 'cancelFocus' }
   | { action: 'startFocus'; minutes: number; categories: CategoryId[] }
   | { action: 'setProtection'; mode: ProtectionMode; delayMinutes: number }
@@ -56,6 +59,13 @@ export function isMessage(raw: unknown): raw is Message {
       return isCategoryId(m.category);
     case 'analyzeUrl':
       return isString(m.url);
+    case 'requestRemoveSchedule':
+    case 'cancelRemoveSchedule':
+    case 'removeSchedule':
+      return isString(m.id) && m.id.length <= 100;
+    case 'addSchedule':
+      return isScheduleInput(m) && Array.isArray(m.categories) && m.categories.length > 0 &&
+        m.categories.every(isCategoryId);
     case 'startFocus':
       return isMinutes(m.minutes) && Array.isArray(m.categories) && m.categories.length > 0 &&
         m.categories.every(isCategoryId);

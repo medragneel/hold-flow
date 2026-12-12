@@ -89,6 +89,12 @@ export default function App() {
             }}>Finish setup</Button>
           )}
           {data.summary.focus && <FocusLine focus={data.summary.focus} />}
+          {data.summary.activeSchedules.length > 0 && (
+            <Card>
+              <div className="font-semibold">Schedule active</div>
+              <div className="text-muted">{data.summary.activeSchedules.join(', ')}</div>
+            </Card>
+          )}
           <Card><CurrentSite url={data.url} info={data.info} reload={reload} /></Card>
           <Card>
             <div className="flex justify-between">

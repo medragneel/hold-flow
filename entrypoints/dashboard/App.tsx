@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { send, useData, type DashboardState } from '../../src/ui/api';
-import { Blocklists, Exceptions, Focus, MySites, Overview, Settings } from './pages';
+import { Blocklists, Exceptions, Focus, MySites, Overview, Schedules, Settings } from './pages';
 
 const PAGES = {
   overview: ['Overview', Overview],
   blocklists: ['Blocklists', Blocklists],
   sites: ['My sites', MySites],
   focus: ['Focus', Focus],
+  schedules: ['Schedules', Schedules],
   exceptions: ['Exceptions', Exceptions],
   settings: ['Settings', Settings],
 } as const;

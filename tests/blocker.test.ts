@@ -145,7 +145,7 @@ describe('categories', () => {
     const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
     const store = memory({ holdflow: old });
     await start(store).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 6, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
+    expect(store.data.holdflow).toMatchObject({ version: 7, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
   });
 
   it('falls back to a minimal adult list if the file is unreadable', async () => {
@@ -273,7 +273,7 @@ describe('dashboard data', () => {
     await c.handle({ action: 'addPattern', pattern: 'mine.com' });
     expect(await c.handle({ action: 'getSummary' })).toEqual({
       blockCount: 0, siteCount: 1, activeCategories: ['Adult content'], removalDelayMinutes: 30,
-      protectionMode: 'protected', onboardingCompleted: false, focus: null,
+      protectionMode: 'protected', onboardingCompleted: false, activeSchedules: [], focus: null,
     });
   });
 
@@ -461,10 +461,97 @@ describe('focus sessions and strict mode', () => {
       onboardingCompleted: true, goal: 'x', categories: { adult: true } };
     const store = memory({ holdflow: old });
     await createController(store, read('bad.com')).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 6, focusSession: null, focusHistory: [], goal: 'x' });
+    expect(store.data.holdflow).toMatchObject({ version: 7, focusSession: null, focusHistory: [], goal: 'x' });
     expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'] })).toBe(true);
     for (const bad of [{ minutes: 0 }, { minutes: 25.5 }, { minutes: 9999 }, { categories: [] }, { categories: ['nope'] }]) {
       expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'], ...bad })).toBe(false);
     }
+  });
+});
+
+describe('schedules', () => {
+  const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime(); // Dec 14 2026 is a Monday
+  async function setup(store = memory()) {
+    const clock = { time: at(14, 10) };
+    const make = () => createController(store, read('bad.com'), () => clock.time);
+    const c = make();
+    await c.ready;
+    return { c, clock, make, store, get: async () => (await c.handle({ action: 'getState' })) as any };
+  }
+  const weekdays = { action: 'addSchedule' as const, name: 'Work', days: [1, 2, 3, 4, 5], start: 540, end: 1020, categories: ['social' as const] };
+  const night = { action: 'addSchedule' as const, name: 'Night', days: [5], start: 1320, end: 360, categories: ['gaming' as const] };
+
+  it('blocks only inside its days and hours', async () => {
+    const { c, clock } = await setup();
+    await c.handle(weekdays);
+    expect(c.isBlocked('https://facebook.com/')).toBe(true);
+    clock.time = at(14, 8, 59); expect(c.isBlocked('https://facebook.com/')).toBe(false);
+    clock.time = at(14, 17); expect(c.isBlocked('https://facebook.com/')).toBe(false);
+    clock.time = at(19, 10); expect(c.isBlocked('https://facebook.com/')).toBe(false); // Saturday
+    clock.time = at(18, 16, 59); expect(c.isBlocked('https://facebook.com/')).toBe(true); // Friday
+    expect(c.isBlocked('https://steampowered.com/')).toBe(false);
+  });
+
+  it('a window past midnight belongs to the day it started on', async () => {
+    const { c, clock } = await setup();
+    await c.handle(night);
+    const game = 'https://steampowered.com/';
+    clock.time = at(18, 23); expect(c.isBlocked(game)).toBe(true);
+    clock.time = at(19, 2); expect(c.isBlocked(game)).toBe(true);
+    clock.time = at(19, 6); expect(c.isBlocked(game)).toBe(false);
+    clock.time = at(19, 23); expect(c.isBlocked(game)).toBe(false);
+    clock.time = at(18, 5); expect(c.isBlocked(game)).toBe(false); // Friday morning: Thursday night had no rule
+  });
+
+  it('survives a restart and reports which schedule is active', async () => {
+    const { c, clock, make, get } = await setup();
+    await c.handle(weekdays);
+    expect((await c.handle({ action: 'getSummary' }) as any).activeSchedules).toEqual(['Work']);
+    const again = make(); await again.ready;
+    expect(again.isBlocked('https://facebook.com/')).toBe(true);
+    clock.time = at(19, 10);
+    expect((await get()).schedules[0].active).toBe(false);
+  });
+
+  it('removal waits in protected mode, is instant in normal, locked in strict sessions', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle(weekdays);
+    const id = (await get()).schedules[0].id;
+    expect(await c.handle({ action: 'removeSchedule', id })).toMatchObject({ success: false });
+    await c.handle({ action: 'requestRemoveSchedule', id });
+    expect(await c.handle({ action: 'removeSchedule', id })).toMatchObject({ success: false });
+    expect(c.isBlocked('https://facebook.com/')).toBe(true);
+    await c.handle({ action: 'cancelRemoveSchedule', id });
+    await c.handle({ action: 'requestRemoveSchedule', id });
+    clock.time += 30 * 60_000;
+    expect(await c.handle({ action: 'removeSchedule', id })).toMatchObject({ success: true });
+    expect(c.isBlocked('https://facebook.com/')).toBe(false);
+
+    await c.handle(weekdays);
+    await c.handle({ action: 'setProtection', mode: 'strict', delayMinutes: 30 });
+    await c.handle({ action: 'startFocus', minutes: 25, categories: ['news'] });
+    const id2 = (await get()).schedules[0].id;
+    expect(await c.handle({ action: 'requestRemoveSchedule', id: id2 })).toMatchObject({ success: false, error: expect.stringContaining('Locked') });
+  });
+
+  it('removes at once in normal mode', async () => {
+    const { c, get } = await setup();
+    await c.handle(weekdays);
+    await c.handle({ action: 'setProtection', mode: 'normal', delayMinutes: 30 });
+    await c.handle({ action: 'requestRemoveSchedule', id: (await get()).schedules[0].id });
+    expect((await get()).schedules).toHaveLength(1); // still protected: the change itself is waiting
+  });
+
+  it('validates schedules and upgrades v6 storage', async () => {
+    for (const bad of [{ days: [] }, { days: [7] }, { days: [1, 1] }, { start: 600, end: 600 }, { start: 1440 }, { categories: [] }, { categories: ['x'] }, { name: 'x'.repeat(41) }]) {
+      expect(isMessage({ ...weekdays, ...bad })).toBe(false);
+    }
+    expect(isMessage(weekdays)).toBe(true);
+    const old = { version: 6, sites: [], pending: {}, pendingCategories: {}, allowlist: [], blockCount: 1,
+      removalDelayMinutes: 30, protectionMode: 'protected', pendingProtection: null, onboardingCompleted: true,
+      goal: '', categories: { adult: true }, focusSession: null, focusHistory: [] };
+    const store = memory({ holdflow: old });
+    await createController(store, read('bad.com')).ready;
+    expect(store.data.holdflow).toMatchObject({ version: 7, schedules: [], blockCount: 1 });
   });
 });
