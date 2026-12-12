@@ -99,8 +99,8 @@ export default function App() {
           <Card>
             <div className="flex justify-between">
               <div>
-                <div className="text-2xl font-semibold text-good">{data.summary.blockCount}</div>
-                <div className="text-xs text-muted">blocked attempts</div>
+                <div className="text-2xl font-semibold text-good">{data.summary.blockedToday}</div>
+                <div className="text-xs text-muted">blocked today · {data.summary.blockCount} in total</div>
               </div>
               <div className="text-right">
                 <div className="text-2xl font-semibold">{data.summary.activeCategories.length}</div>

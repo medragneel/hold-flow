@@ -1,3 +1,4 @@
+import { MAX_DAILY_GOAL, MAX_WEEKLY_GOAL, isRetention, isStatsGoal } from '../features/stats';
 import { isScheduleInput } from '../features/schedule';
 import { isMinutes } from '../features/focus';
 import { MAX_GOAL_LENGTH, isProtection, type ProtectionMode } from '../features/protection';
@@ -7,7 +8,8 @@ import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
 // Hand-written validation: small, and free of the eval-like code that
 // schema libraries bundle (Firefox add-on review flags it).
 export type Message =
-  | { action: 'getState' | 'getSummary' | 'resetCount' }
+  | { action: 'getState' | 'getSummary' | 'resetCount' | 'getStats' | 'clearStats' }
+  | { action: 'setStatsSettings'; retentionDays: number; dailyFocusGoal: number; weeklyFocusGoal: number }
   | { action: 'searchDomains'; query: string }
   | { action: 'getGoal' | 'confirmProtection' | 'cancelProtection' }
   | { action: 'requestRemoveSchedule' | 'cancelRemoveSchedule' | 'removeSchedule'; id: string }
@@ -43,7 +45,11 @@ export function isMessage(raw: unknown): raw is Message {
   if (typeof raw !== 'object' || raw === null) return false;
   const m = raw as Record<string, unknown>;
   switch (m.action) {
+    case 'setStatsSettings':
+      return isRetention(m.retentionDays) && isStatsGoal(m.dailyFocusGoal, MAX_DAILY_GOAL) && isStatsGoal(m.weeklyFocusGoal, MAX_WEEKLY_GOAL);
     case 'getState':
+    case 'getStats':
+    case 'clearStats':
     case 'getSummary':
     case 'getGoal':
     case 'pauseFocus':

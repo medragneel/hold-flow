@@ -1,4 +1,4 @@
-# HOLDFLOW v0.7
+# HOLDFLOW v0.8
 
 ## First-time setup
 1. Copy BlockX's `default-blocklist.txt` to `public/blocklists/adult.txt`, and `icon.png` to `public/`.
@@ -27,6 +27,10 @@
 - [ ] Add a schedule covering the current time for a normally-off category: its sites are blocked now, and the popup shows "Schedule active". Change the time so it is outside the window: open again.
 - [ ] A schedule that runs past midnight (for example 22:00 to 06:00) blocks late at night and in the early morning, and starts on the day you ticked.
 - [ ] Removing a schedule waits for the delay in Protected mode; Strict mode refuses during a focus session.
+- [ ] Visit a blocked site a few times: Progress shows today's and this week's counts, the host name (no path) under Most blocked sites, and the popup shows "blocked today".
+- [ ] Finish a 5-minute focus session: focus time and sessions go up; set a daily goal and the bar and streak follow.
+- [ ] Set retention to 7 days, or press Delete statistics: older figures disappear; the lifetime counter stays.
+- [ ] Updating from v0.7: past sessions appear as focus time.
 - [ ] "Open dashboard" from the popup; import a file and export from My sites.
 
 ## List formats and exceptions
@@ -40,4 +44,5 @@
 - Keep the add-on ID in `wxt.config.ts`, otherwise users lose their data.
 - Manifest V2 is kept on purpose for blocking `webRequest` in Firefox.
 - Schedules use this computer's clock and time zone. They can be added or removed, not edited, so a change cannot weaken protection without the wait.
-- Not done yet: daily statistics, automated list updates.
+- Statistics keep per-day counts, host names and focus minutes only, for 7 to 365 days (default 90), in this browser. "This week" means the last 7 days.
+- Not done yet: automated list updates.

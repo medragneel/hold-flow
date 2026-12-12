@@ -9,6 +9,7 @@ export type ReplyWith<K extends string> = Extract<Reply, Record<K, unknown>>;
 
 export type DashboardState = ReplyWith<'categoryList'>;
 export type Summary = ReplyWith<'siteCount'>;
+export type Stats = ReplyWith<'topDomains'>;
 export type UrlInfo = ReplyWith<'supported'>;
 
 export async function send<T = { success: boolean; error?: string }>(msg: Message): Promise<T> {

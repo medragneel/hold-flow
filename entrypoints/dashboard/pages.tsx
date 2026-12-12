@@ -6,7 +6,8 @@ import { MAX_IMPORT_CHARS, type Message } from '../../src/services/messages';
 import { isMinutes, MAX_MINUTES, MIN_MINUTES, PRESETS } from '../../src/features/focus';
 import { blocklistCatalog, type CategoryId } from '../../src/features/blocklists/catalog';
 import { DAY_NAMES, MAX_NAME_LENGTH, formatTime, parseTime } from '../../src/features/schedule';
-import { send, useNow, type DashboardState, type ReplyWith } from '../../src/ui/api';
+import { MAX_DAILY_GOAL, MAX_WEEKLY_GOAL, RETENTION_OPTIONS } from '../../src/features/stats';
+import { send, useNow, type DashboardState, type Stats, type ReplyWith } from '../../src/ui/api';
 
 interface Props {
   state: DashboardState;
@@ -544,6 +545,128 @@ export function Schedules({ state, reload }: Props) {
           ))}
         </ul>
         <Notice text={state.schedules.length ? '' : 'No schedules'} />
+      </Card>
+    </>
+  );
+}
+
+const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+
+function Bar({ label, value, max, text }: { label: string; value: number; max: number; text: string }) {
+  return (
+    <li className="py-1">
+      <div className="flex justify-between text-xs"><span>{label}</span><span className="text-muted">{text}</span></div>
+      <div className="h-2 rounded bg-line" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(value, max)}>
+        <div className="h-2 rounded bg-accent" style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} />
+      </div>
+    </li>
+  );
+}
+
+export function Progress({ state, reload }: Props) {
+  const act = useAction(reload);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [retention, setRetention] = useState(state.retentionDays);
+  const [daily, setDaily] = useState(state.dailyFocusGoal);
+  const [weekly, setWeekly] = useState(state.weeklyFocusGoal);
+  const [notice, setNotice] = useState('');
+  const names = Object.fromEntries([...state.categoryList.map((c) => [c.id, c.name]), ['custom', 'Your list']]);
+
+  useEffect(() => {
+    let current = true;
+    send<Stats>({ action: 'getStats' }).then((s) => current && setStats(s), () => {});
+    return () => { current = false; };
+  }, [state]);
+
+  if (!stats) return <p className="text-muted">Loading…</p>;
+  const maxDay = Math.max(1, ...stats.days.map((d) => d.blocked));
+  const tiles = [
+    ['Blocked today', stats.today.blocked],
+    ['Blocked this week', stats.week.blocked],
+    ['Focus time this week', hours(stats.week.focusMinutes)],
+    ['Sessions completed', stats.totals.sessions],
+    ['Total focus time', hours(stats.totals.focusMinutes)],
+    ['Day streak', stats.streak],
+  ] as const;
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await act({ action: 'setStatsSettings', retentionDays: retention, dailyFocusGoal: daily, weeklyFocusGoal: weekly });
+      setNotice('Saved');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not save');
+    }
+  };
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {tiles.map(([label, value]) => (
+          <Card key={label}>
+            <div className="text-2xl font-semibold">{value}</div>
+            <div className="text-xs text-muted">{label}</div>
+          </Card>
+        ))}
+      </div>
+      {(state.dailyFocusGoal > 0 || state.weeklyFocusGoal > 0) && (
+        <Card title="Focus goals">
+          <ul>
+            {state.dailyFocusGoal > 0 && <Bar label="Today" value={stats.today.focusMinutes} max={state.dailyFocusGoal}
+              text={`${hours(stats.today.focusMinutes)} of ${hours(state.dailyFocusGoal)}`} />}
+            {state.weeklyFocusGoal > 0 && <Bar label="Last 7 days" value={stats.week.focusMinutes} max={state.weeklyFocusGoal}
+              text={`${hours(stats.week.focusMinutes)} of ${hours(state.weeklyFocusGoal)}`} />}
+          </ul>
+        </Card>
+      )}
+      <Card title="Blocked attempts, last 14 days">
+        <div className="flex h-24 items-end gap-1" role="img"
+          aria-label={`Blocked attempts per day: ${stats.days.map((d) => `${d.day} ${d.blocked}`).join(', ')}`}>
+          {stats.days.map((d) => (
+            <div key={d.day} title={`${d.day}: ${d.blocked}`} className="flex-1 rounded-t bg-accent"
+              style={{ height: `${Math.max(d.blocked ? 6 : 2, (d.blocked / maxDay) * 100)}%`, opacity: d.blocked ? 1 : 0.3 }} />
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted">Fewer is not a score. These numbers only show what happened.</p>
+      </Card>
+      <Card title="Most blocked sites">
+        <ul>
+          {stats.topDomains.map(([host, n]) => <Row key={host} title={host} detail={`${n} time${n === 1 ? '' : 's'}`} />)}
+        </ul>
+        <Notice text={stats.topDomains.length ? '' : 'Nothing blocked yet'} />
+      </Card>
+      <Card title="By list">
+        <ul>
+          {stats.categories.map(([id, n]) => (
+            <Bar key={id} label={names[id] ?? id} value={n} max={stats.categories[0]?.[1] ?? 1} text={String(n)} />
+          ))}
+        </ul>
+        <Notice text={stats.categories.length ? '' : 'Nothing blocked yet'} />
+      </Card>
+      <Card title="Goals and privacy">
+        <form onSubmit={save} className="space-y-3">
+          <label className="block">Daily focus goal (minutes, 0 = none){' '}
+            <input type="number" className={`${inputClass} w-24`} min={0} max={MAX_DAILY_GOAL} value={daily}
+              onChange={(e) => setDaily(Number(e.target.value))} />
+          </label>
+          <label className="block">Weekly focus goal (minutes, 0 = none){' '}
+            <input type="number" className={`${inputClass} w-24`} min={0} max={MAX_WEEKLY_GOAL} value={weekly}
+              onChange={(e) => setWeekly(Number(e.target.value))} />
+          </label>
+          <label className="block">Keep statistics for{' '}
+            <select className={inputClass} value={retention} onChange={(e) => setRetention(Number(e.target.value))}>
+              {RETENTION_OPTIONS.map((d) => <option key={d} value={d}>{d} days</option>)}
+            </select>
+          </label>
+          <div className="flex gap-2">
+            <Button type="submit">Save</Button>
+            <Button quiet onClick={async () => { await act({ action: 'clearStats' }); setNotice('Statistics deleted'); }}>Delete statistics</Button>
+          </div>
+        </form>
+        <Notice text={notice} />
+        <p className="mt-2 text-xs text-muted">
+          Stored only in this browser: counts per day and the site name (no pages or searches). The streak counts days that reach your daily goal, or any focus time if you set none.
+        </p>
       </Card>
     </>
   );

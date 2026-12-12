@@ -1,4 +1,5 @@
 import type { AllowlistedSite } from '../features/allowlist';
+import { DEFAULT_RETENTION, recordFocus, type StatsByDay } from '../features/stats';
 import type { Schedule } from '../features/schedule';
 import type { FocusRecord, FocusSession } from '../features/focus';
 import type { Protection, ProtectionMode } from '../features/protection';
@@ -24,7 +25,13 @@ export interface PendingRemoval {
 }
 
 export interface State {
-  version: 7;
+  version: 8;
+  stats: StatsByDay;
+  /** Days of statistics kept. */
+  retentionDays: number;
+  /** Focus minutes per day / per week to aim for; 0 = no goal. */
+  dailyFocusGoal: number;
+  weeklyFocusGoal: number;
   schedules: Schedule[];
   focusSession: FocusSession | null;
   focusHistory: FocusRecord[];
@@ -60,7 +67,11 @@ const defaultCategories = () =>
 
 /** What v5 adds. Existing users are not sent through first-run setup. */
 const settings = (onboardingCompleted: boolean) => ({
-  version: 7 as const,
+  version: 8 as const,
+  stats: {} as StatsByDay,
+  retentionDays: DEFAULT_RETENTION,
+  dailyFocusGoal: 0,
+  weeklyFocusGoal: 0,
   schedules: [] as Schedule[],
   focusSession: null as FocusSession | null,
   focusHistory: [] as FocusRecord[],
@@ -86,15 +97,24 @@ const withCategories = (old: object, onboarded: boolean): State => ({
 export function loadState(stored: Record<string, unknown>, now: number): State {
   const current = stored[STORAGE_KEY] as { version?: number; sites?: unknown } | undefined;
   if (current !== undefined) {
-    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5, 6, 7].includes(current.version as number)) {
+    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5, 6, 7, 8].includes(current.version as number)) {
       throw new Error('Unrecognised HOLDFLOW storage; left untouched');
     }
     if (current.version === 2) return withCategories(current, true);
     const state = current as State;
+    const stats: StatsByDay = state.stats ?? {};
+    if (!state.stats) {
+      // v7 and older kept no daily figures; rebuild focus time from the session history.
+      for (const r of state.focusHistory ?? []) recordFocus(stats, r.durationMinutes, r.status === 'completed', r.endedAt);
+    }
     return {
       ...((current.version ?? 0) >= 5 ? {} : settings(true)),
       ...state,
-      version: 7,
+      version: 8,
+      stats,
+      retentionDays: state.retentionDays ?? DEFAULT_RETENTION,
+      dailyFocusGoal: state.dailyFocusGoal ?? 0,
+      weeklyFocusGoal: state.weeklyFocusGoal ?? 0,
       schedules: state.schedules ?? [],
       focusSession: state.focusSession ?? null,
       focusHistory: state.focusHistory ?? [],

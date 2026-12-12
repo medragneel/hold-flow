@@ -1,5 +1,6 @@
 import { covers, isAllowed, toAllowDomain } from '../features/allowlist';
 import { HISTORY_LIMIT, isActive, remainingMs, type FocusSession } from '../features/focus';
+import { prune, recordBlock, recordFocus, summarize, dayKey } from '../features/stats';
 import { MAX_SCHEDULES, isScheduleActive } from '../features/schedule';
 import { weakens, type Protection } from '../features/protection';
 import { parseList } from '../features/blocklists/parser';
@@ -32,8 +33,8 @@ export function createController(
     customMatcher = createMatcher(state?.sites.filter((s) => s.enabled).map((s) => s.pattern) ?? []);
   };
 
-  /** Names of the enabled lists that would block this URL, ignoring exceptions. */
-  function blockedBy(url: string): string[] {
+  /** Ids of the enabled lists ("custom" is the user's own) that would block this URL, ignoring exceptions. */
+  function blockingIds(url: string): string[] {
     // Until settings load (or if they cannot), the default categories apply.
     const names = categoryMatchers
       .filter(([id, match]) => {
@@ -44,9 +45,13 @@ export function createController(
         const scheduled = !!state?.schedules.some((s) => s.categories.includes(category.id) && isScheduleActive(s, now()));
         return (on || inSession || scheduled) && match(url);
       })
-      .map(([id]) => blocklistCatalog.find((c) => c.id === id)!.name);
-    return customMatcher(url) ? [...names, 'your list'] : names;
+      .map(([id]) => id as string);
+    return customMatcher(url) ? [...names, 'custom'] : names;
   }
+
+  /** Names of the lists that would block this URL, ignoring exceptions. */
+  const blockedBy = (url: string): string[] =>
+    blockingIds(url).map((id) => (id === 'custom' ? 'your list' : blocklistCatalog.find((c) => c.id === id)!.name));
 
   /** Precedence: exceptions first, then categories, then the user's own list. */
   const isBlocked = (url: string) =>
@@ -79,11 +84,13 @@ export function createController(
         durationMinutes: Math.round((s.elapsedMs + (s.runningSince === null ? 0 : endedAt - s.runningSince)) / 60_000),
       },
     ].slice(-HISTORY_LIMIT);
+    recordFocus(d.stats, d.focusHistory.at(-1)!.durationMinutes, status === 'completed', endedAt);
     d.focusSession = null;
   }
 
   /** Moves a session whose time is up into the history. */
   function finalize(d: State) {
+    prune(d.stats, d.retentionDays, now());
     const s = d.focusSession;
     if (s && remainingMs(s, now()) <= 0) {
       record(d, s, 'completed', s.runningSince === null ? now() : s.runningSince + (s.durationMs - s.elapsedMs));
@@ -188,8 +195,9 @@ export function createController(
     switch (msg.action) {
       case 'getState':
         if (!state) throw new Error('Saved settings are unavailable');
+        const { stats: _stats, ...rest } = state; // statistics have their own message
         return {
-          ...state,
+          ...rest,
           focus: focusView(state),
           locked: locked(state),
           schedules: state.schedules.map((s) => ({ ...s, active: isScheduleActive(s, now()) })),
@@ -216,9 +224,35 @@ export function createController(
           removalDelayMinutes: state.removalDelayMinutes,
           protectionMode: state.protectionMode,
           onboardingCompleted: state.onboardingCompleted,
+          blockedToday: state.stats[dayKey(now())]?.blocked ?? 0,
           activeSchedules: state.schedules.filter((s) => isScheduleActive(s, now())).map((s) => s.name),
           focus: focusView(state),
         };
+
+      case 'getStats':
+        if (!state) throw new Error('Saved settings are unavailable');
+        await queue; // never read before a pending write lands
+        return {
+          ...summarize(state.stats, state, now()),
+          retentionDays: state.retentionDays,
+          dailyFocusGoal: state.dailyFocusGoal,
+          weeklyFocusGoal: state.weeklyFocusGoal,
+        };
+
+      case 'setStatsSettings':
+        return commit((d) => {
+          d.retentionDays = msg.retentionDays;
+          d.dailyFocusGoal = msg.dailyFocusGoal;
+          d.weeklyFocusGoal = msg.weeklyFocusGoal;
+          prune(d.stats, d.retentionDays, now());
+          return { success: true };
+        }, false);
+
+      case 'clearStats':
+        return commit((d) => {
+          d.stats = {};
+          return { success: true };
+        }, false);
 
       case 'getGoal':
         return { goal: state?.goal ?? '', focus: state ? focusView(state) : null };
@@ -515,9 +549,10 @@ export function createController(
     isBlocked,
     // The first real block also closes first-run setup, so it cannot be
     // reopened later as a way to switch a list off without waiting.
-    countBlock: () =>
+    countBlock: (url = '') =>
       commit((d) => {
         d.blockCount++;
+        recordBlock(d.stats, url, blockingIds(url), now());
         d.onboardingCompleted = true;
       }, false),
     /** An update (including from BlockX) is not a first run. */

@@ -14,11 +14,11 @@ export default defineBackground(() => {
   let loaded = false;
   controller.ready.then(() => (loaded = true));
 
-  const count = () => controller.countBlock().catch((e) => console.error(e));
+  const count = (url: string) => controller.countBlock(url).catch((e) => console.error(e));
 
   function decide(details: { url: string; type: string }) {
     if (!controller.isBlocked(details.url)) return {};
-    if (details.type === 'main_frame') count();
+    if (details.type === 'main_frame') count(details.url);
     // Only a page navigation is redirected; frames, images and scripts are dropped.
     return details.type === 'main_frame' ? { redirectUrl: blockedPage } : { cancel: true };
   }
@@ -35,7 +35,7 @@ export default defineBackground(() => {
   // Single-page apps change the address without a request (Reddit, YouTube...).
   browser.tabs.onUpdated.addListener((tabId, change) => {
     if (!change.url || !controller.isBlocked(change.url)) return;
-    count();
+    count(change.url);
     browser.tabs.update(tabId, { url: blockedPage, loadReplace: true } as any);
   });
 

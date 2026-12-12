@@ -145,7 +145,7 @@ describe('categories', () => {
     const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
     const store = memory({ holdflow: old });
     await start(store).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 7, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
+    expect(store.data.holdflow).toMatchObject({ version: 8, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
   });
 
   it('falls back to a minimal adult list if the file is unreadable', async () => {
@@ -273,7 +273,7 @@ describe('dashboard data', () => {
     await c.handle({ action: 'addPattern', pattern: 'mine.com' });
     expect(await c.handle({ action: 'getSummary' })).toEqual({
       blockCount: 0, siteCount: 1, activeCategories: ['Adult content'], removalDelayMinutes: 30,
-      protectionMode: 'protected', onboardingCompleted: false, activeSchedules: [], focus: null,
+      protectionMode: 'protected', onboardingCompleted: false, blockedToday: 0, activeSchedules: [], focus: null,
     });
   });
 
@@ -461,7 +461,7 @@ describe('focus sessions and strict mode', () => {
       onboardingCompleted: true, goal: 'x', categories: { adult: true } };
     const store = memory({ holdflow: old });
     await createController(store, read('bad.com')).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 7, focusSession: null, focusHistory: [], goal: 'x' });
+    expect(store.data.holdflow).toMatchObject({ version: 8, focusSession: null, focusHistory: [], goal: 'x' });
     expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'] })).toBe(true);
     for (const bad of [{ minutes: 0 }, { minutes: 25.5 }, { minutes: 9999 }, { categories: [] }, { categories: ['nope'] }]) {
       expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'], ...bad })).toBe(false);
@@ -552,6 +552,115 @@ describe('schedules', () => {
       goal: '', categories: { adult: true }, focusSession: null, focusHistory: [] };
     const store = memory({ holdflow: old });
     await createController(store, read('bad.com')).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 7, schedules: [], blockCount: 1 });
+    expect(store.data.holdflow).toMatchObject({ version: 8, schedules: [], blockCount: 1 });
+  });
+});
+
+describe('statistics', () => {
+  const at = (day: number, h = 10) => new Date(2026, 11, day, h).getTime();
+  async function setup() {
+    const clock = { time: at(14) };
+    const c = createController(memory(), read('bad.com'), () => clock.time);
+    await c.ready;
+    return { c, clock, stats: async () => (await c.handle({ action: 'getStats' })) as any };
+  }
+
+  it('counts per day by host and list, never keeping the path or query', async () => {
+    const { c, clock, stats } = await setup();
+    await c.countBlock('https://www.bad.com/secret/path?q=private');
+    await c.countBlock('https://bad.com/other');
+    clock.time = at(15);
+    await c.countBlock('https://bad.com/');
+    const s = await stats();
+    expect(s.today.blocked).toBe(1);
+    expect(s.week.blocked).toBe(3);
+    expect(s.totals.blocked).toBe(3);
+    expect(s.topDomains).toEqual([['bad.com', 3]]);
+    expect(s.categories).toEqual([['adult', 3]]);
+    expect(JSON.stringify(s)).not.toMatch(/secret|private/);
+    expect(s.days).toHaveLength(14);
+    expect(s.days.at(-1)).toMatchObject({ day: '2026-12-15', blocked: 1 });
+    expect(((await c.handle({ action: 'getSummary' })) as any).blockedToday).toBe(1);
+  });
+
+  it('tolerates a block with no usable address', async () => {
+    const { c, stats } = await setup();
+    await c.countBlock();
+    await c.countBlock('about:blank');
+    expect((await stats()).totals.blocked).toBe(2);
+    expect((await stats()).topDomains).toEqual([]);
+  });
+
+  it('records focus time for completed and cancelled sessions', async () => {
+    const { c, clock, stats } = await setup();
+    await c.handle({ action: 'startFocus', minutes: 25, categories: ['news'] });
+    clock.time += 25 * 60_000;
+    await c.handle({ action: 'getSummary' }); // a read finishes the session
+    await c.handle({ action: 'startFocus', minutes: 45, categories: ['news'] });
+    clock.time += 10 * 60_000;
+    await c.handle({ action: 'cancelFocus' });
+    const s = await stats();
+    expect(s.totals).toMatchObject({ focusMinutes: 35, sessions: 1 });
+    expect(s.today.focusMinutes).toBe(35);
+  });
+
+  it('streak needs the daily goal, and today in progress does not break it', async () => {
+    const { c, clock, stats } = await setup();
+    const focus = async (minutes: number) => {
+      await c.handle({ action: 'startFocus', minutes, categories: ['news'] });
+      clock.time += minutes * 60_000;
+      await c.handle({ action: 'getSummary' });
+    };
+    await c.handle({ action: 'setStatsSettings', retentionDays: 90, dailyFocusGoal: 25, weeklyFocusGoal: 0 });
+    await focus(25); clock.time = at(15); await focus(25);
+    clock.time = at(16, 9);
+    expect((await stats()).streak).toBe(2); // 14th and 15th, 16th not done yet
+    clock.time = at(17, 9);
+    expect((await stats()).streak).toBe(0); // the 16th passed with no session
+    clock.time = at(15, 20);
+    await focus(5); // 5 min: still counts for today (already met)
+    expect((await stats()).streak).toBe(2);
+  });
+
+  it('forgets days older than the retention period', async () => {
+    const { c, clock, stats } = await setup();
+    await c.countBlock('https://bad.com/');
+    clock.time = at(14) + 8 * 86_400_000;
+    await c.handle({ action: 'setStatsSettings', retentionDays: 7, dailyFocusGoal: 0, weeklyFocusGoal: 0 });
+    expect((await stats()).totals.blocked).toBe(0);
+    expect(((await c.handle({ action: 'getState' })) as any).blockCount).toBe(1); // the lifetime counter stays
+  });
+
+  it('clears statistics on request and validates settings', async () => {
+    const { c, stats } = await setup();
+    await c.countBlock('https://bad.com/');
+    await c.handle({ action: 'clearStats' });
+    expect((await stats()).totals.blocked).toBe(0);
+    const ok = { action: 'setStatsSettings', retentionDays: 30, dailyFocusGoal: 60, weeklyFocusGoal: 300 };
+    expect(isMessage(ok)).toBe(true);
+    for (const bad of [{ retentionDays: 10 }, { dailyFocusGoal: -1 }, { dailyFocusGoal: 1441 }, { weeklyFocusGoal: 1.5 }, { weeklyFocusGoal: 10_081 }]) {
+      expect(isMessage({ ...ok, ...bad })).toBe(false);
+    }
+  });
+
+  it('caps hosts per day but still counts the attempt', async () => {
+    const { c, stats } = await setup();
+    for (let i = 0; i < 105; i++) await c.countBlock(`https://site${i}.com/`);
+    const s = await stats();
+    expect(s.totals.blocked).toBe(105);
+    expect(s.topDomains).toHaveLength(5);
+  });
+
+  it('upgrades v7 storage and rebuilds focus time from its history', async () => {
+    const t = at(10);
+    const old = { version: 7, sites: [], pending: {}, pendingCategories: {}, allowlist: [], blockCount: 4,
+      removalDelayMinutes: 30, protectionMode: 'protected', pendingProtection: null, onboardingCompleted: true,
+      goal: '', categories: { adult: true }, focusSession: null, schedules: [],
+      focusHistory: [{ id: 'a', startedAt: t - 1500_000, endedAt: t, durationMinutes: 25, status: 'completed', categories: ['news'] }] };
+    const store = memory({ holdflow: old });
+    const c = createController(store, read('bad.com'), () => at(10));
+    await c.ready;
+    expect(store.data.holdflow).toMatchObject({ version: 8, blockCount: 4, retentionDays: 90, dailyFocusGoal: 0 });
+    expect(((await c.handle({ action: 'getStats' })) as any).totals).toMatchObject({ focusMinutes: 25, sessions: 1, blocked: 0 });
   });
 });
