@@ -1,4 +1,5 @@
 import { covers, isAllowed, toAllowDomain } from '../features/allowlist';
+import { weakens, type Protection } from '../features/protection';
 import { parseList } from '../features/blocklists/parser';
 import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
 import { blocklistCatalog } from '../features/blocklists/catalog';
@@ -91,6 +92,23 @@ export function createController(
     return added;
   }
 
+  /** How long a weakening change has to wait. Normal mode: not at all. */
+  const waitMs = (d: State) =>
+    d.protectionMode === 'normal' ? 0 : d.removalDelayMinutes * 60_000;
+
+  function applyProtection(d: State, to: Protection) {
+    d.protectionMode = to.mode;
+    d.removalDelayMinutes = to.delayMinutes;
+    d.pendingProtection = null;
+    if (to.mode !== 'normal') return;
+    // No more waiting: what was counting down can be confirmed now.
+    for (const entry of Object.values(d.pending)) entry.unlocksAt = now();
+    for (const id of Object.keys(d.pendingCategories) as (keyof State['categories'])[]) {
+      d.pendingCategories[id] = now();
+    }
+    for (const entry of d.allowlist) entry.unlocksAt = Math.min(entry.unlocksAt, now());
+  }
+
   function analyzeUrl(input: string) {
     let url: URL;
     try {
@@ -121,6 +139,7 @@ export function createController(
 
   async function handle(msg: Message) {
     await ready;
+    await queue; // a read never sees the state from before a pending write
     switch (msg.action) {
       case 'getState':
         if (!state) throw new Error('Saved settings are unavailable');
@@ -147,7 +166,54 @@ export function createController(
           siteCount: state.sites.length,
           activeCategories: blocklistCatalog.filter((c) => state!.categories[c.id]).map((c) => c.name),
           removalDelayMinutes: state.removalDelayMinutes,
+          protectionMode: state.protectionMode,
+          onboardingCompleted: state.onboardingCompleted,
         };
+
+      case 'getGoal':
+        return { goal: state?.goal ?? '' };
+
+      case 'setGoal':
+        return commit((d) => {
+          d.goal = msg.goal.trim();
+          return { success: true };
+        }, false);
+
+      case 'setProtection':
+        return commit((d) => {
+          const from = { mode: d.protectionMode, delayMinutes: d.removalDelayMinutes };
+          const to = { mode: msg.mode, delayMinutes: msg.delayMinutes };
+          if (!weakens(from, to)) applyProtection(d, to);
+          else d.pendingProtection = { ...to, unlocksAt: now() + waitMs(d) };
+          return { success: true };
+        }, false);
+
+      case 'confirmProtection':
+        return commit((d) => {
+          const next = d.pendingProtection;
+          if (!next || now() < next.unlocksAt) return { success: false, error: 'locked' };
+          applyProtection(d, next);
+          return { success: true };
+        }, false);
+
+      case 'cancelProtection':
+        return commit((d) => {
+          d.pendingProtection = null;
+          return { success: true };
+        }, false);
+
+      // The one time choices apply without waiting, including turning lists off.
+      case 'completeOnboarding':
+        return commit((d) => {
+          if (d.onboardingCompleted) return { success: false, error: 'Setup is already complete' };
+          for (const c of blocklistCatalog) d.categories[c.id] = msg.categories.includes(c.id);
+          d.pendingCategories = {};
+          d.protectionMode = msg.mode;
+          d.removalDelayMinutes = msg.delayMinutes;
+          d.goal = msg.goal.trim();
+          d.onboardingCompleted = true;
+          return { success: true };
+        }, false);
 
       case 'searchDomains': {
         const query = msg.query.trim().toLowerCase();
@@ -180,7 +246,10 @@ export function createController(
       case 'requestDisableCategory':
         return commit((d) => {
           if (!d.categories[msg.category]) return { success: false };
-          d.pendingCategories[msg.category] ??= now() + d.removalDelayMinutes * 60_000;
+          if (!waitMs(d)) {
+            d.categories[msg.category] = false;
+            delete d.pendingCategories[msg.category];
+          } else d.pendingCategories[msg.category] ??= now() + waitMs(d);
           return { success: true };
         });
 
@@ -232,8 +301,8 @@ export function createController(
             domain,
             scope: msg.scope,
             createdAt: now(),
-            unlocksAt: now() + d.removalDelayMinutes * 60_000,
-            active: false,
+            unlocksAt: now() + waitMs(d),
+            active: !waitMs(d),
           });
           return { success: true };
         });
@@ -257,11 +326,16 @@ export function createController(
       case 'requestRemoval':
         return commit((d) => {
           if (!d.sites.some((s) => s.id === msg.pattern)) return { success: false };
-          d.pending[msg.pattern] ??= {
-            siteId: msg.pattern,
-            requestedAt: now(),
-            unlocksAt: now() + d.removalDelayMinutes * 60_000,
-          };
+          if (!waitMs(d)) {
+            d.sites = d.sites.filter((s) => s.id !== msg.pattern);
+            delete d.pending[msg.pattern];
+          } else {
+            d.pending[msg.pattern] ??= {
+              siteId: msg.pattern,
+              requestedAt: now(),
+              unlocksAt: now() + waitMs(d),
+            };
+          }
           return { success: true };
         });
 
@@ -308,6 +382,20 @@ export function createController(
     ready,
     handle,
     isBlocked,
-    countBlock: () => commit((d) => void d.blockCount++, false),
+    // The first real block also closes first-run setup, so it cannot be
+    // reopened later as a way to switch a list off without waiting.
+    countBlock: () =>
+      commit((d) => {
+        d.blockCount++;
+        d.onboardingCompleted = true;
+      }, false),
+    /** An update (including from BlockX) is not a first run. */
+    async installed(reason: string): Promise<boolean> {
+      await ready;
+      if (!state || state.onboardingCompleted) return false;
+      if (reason === 'install') return true;
+      await commit((d) => void (d.onboardingCompleted = true), false);
+      return false;
+    },
   };
 }

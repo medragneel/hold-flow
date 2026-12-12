@@ -1,3 +1,4 @@
+import { MAX_GOAL_LENGTH, isProtection, type ProtectionMode } from '../features/protection';
 import type { Scope } from '../features/allowlist';
 import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
 
@@ -6,6 +7,16 @@ import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
 export type Message =
   | { action: 'getState' | 'getSummary' | 'resetCount' }
   | { action: 'searchDomains'; query: string }
+  | { action: 'getGoal' | 'confirmProtection' | 'cancelProtection' }
+  | { action: 'setProtection'; mode: ProtectionMode; delayMinutes: number }
+  | { action: 'setGoal'; goal: string }
+  | {
+      action: 'completeOnboarding';
+      categories: CategoryId[];
+      mode: ProtectionMode;
+      delayMinutes: number;
+      goal: string;
+    }
   | { action: 'enableCategory' | 'requestDisableCategory' | 'disableCategory'; category: CategoryId }
   | { action: 'analyzeUrl'; url: string }
   | { action: 'addPattern'; pattern: string }
@@ -20,12 +31,17 @@ export const MAX_IMPORT_ENTRIES = 20_000;
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
+const isGoal = (v: unknown) => isString(v) && v.length <= MAX_GOAL_LENGTH;
+
 export function isMessage(raw: unknown): raw is Message {
   if (typeof raw !== 'object' || raw === null) return false;
   const m = raw as Record<string, unknown>;
   switch (m.action) {
     case 'getState':
     case 'getSummary':
+    case 'getGoal':
+    case 'confirmProtection':
+    case 'cancelProtection':
     case 'resetCount':
       return true;
     case 'enableCategory':
@@ -34,6 +50,13 @@ export function isMessage(raw: unknown): raw is Message {
       return isCategoryId(m.category);
     case 'analyzeUrl':
       return isString(m.url);
+    case 'setProtection':
+      return isProtection(m.mode, m.delayMinutes);
+    case 'setGoal':
+      return isGoal(m.goal);
+    case 'completeOnboarding':
+      return isProtection(m.mode, m.delayMinutes) && isGoal(m.goal) &&
+        Array.isArray(m.categories) && m.categories.every(isCategoryId);
     case 'searchDomains':
       return isString(m.query) && m.query.length <= 253;
     case 'addPattern':

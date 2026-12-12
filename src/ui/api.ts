@@ -36,6 +36,18 @@ export function useData<T>(load: () => Promise<T>) {
   return { data, error, reload };
 }
 
+/** null while unknown. Extensions cannot grant this themselves. */
+export function usePrivateAccess(): boolean | null {
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    const check = () => browser.extension.isAllowedIncognitoAccess().then(setAllowed, () => setAllowed(null));
+    check();
+    addEventListener('focus', check);
+    return () => removeEventListener('focus', check);
+  }, []);
+  return allowed;
+}
+
 export function useNow(): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

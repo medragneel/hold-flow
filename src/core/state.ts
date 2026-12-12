@@ -1,4 +1,5 @@
 import type { AllowlistedSite } from '../features/allowlist';
+import type { Protection, ProtectionMode } from '../features/protection';
 import { blocklistCatalog, type CategoryId } from '../features/blocklists/catalog';
 import { domainOf, isValidPattern } from './patterns';
 
@@ -21,7 +22,12 @@ export interface PendingRemoval {
 }
 
 export interface State {
-  version: 4;
+  version: 5;
+  protectionMode: ProtectionMode;
+  /** A change that weakens protection, waiting to be confirmed. */
+  pendingProtection: (Protection & { unlocksAt: number }) | null;
+  onboardingCompleted: boolean;
+  goal: string;
   allowlist: AllowlistedSite[];
   categories: Record<CategoryId, boolean>;
   /** Category -> time at which it may be turned off. */
@@ -47,10 +53,19 @@ const defaultCategories = () =>
     blocklistCatalog.map((c) => [c.id, c.enabledByDefault]),
   ) as State['categories'];
 
+/** What v5 adds. Existing users are not sent through first-run setup. */
+const settings = (onboardingCompleted: boolean) => ({
+  version: 5 as const,
+  protectionMode: 'protected' as ProtectionMode,
+  pendingProtection: null,
+  onboardingCompleted,
+  goal: '',
+});
+
 /** v2 (or BlockX data) -> current. */
-const withCategories = (old: object): State => ({
-  ...(old as Omit<State, 'version' | 'categories' | 'pendingCategories' | 'allowlist'>),
-  version: 4,
+const withCategories = (old: object, onboarded: boolean): State => ({
+  ...(old as Pick<State, 'sites' | 'pending' | 'blockCount' | 'removalDelayMinutes'>),
+  ...settings(onboarded),
   allowlist: [],
   categories: defaultCategories(),
   pendingCategories: {},
@@ -63,14 +78,15 @@ const withCategories = (old: object): State => ({
 export function loadState(stored: Record<string, unknown>, now: number): State {
   const current = stored[STORAGE_KEY] as { version?: number; sites?: unknown } | undefined;
   if (current !== undefined) {
-    if (!Array.isArray(current?.sites) || ![2, 3, 4].includes(current.version as number)) {
+    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5].includes(current.version as number)) {
       throw new Error('Unrecognised HOLDFLOW storage; left untouched');
     }
-    if (current.version === 2) return withCategories(current);
+    if (current.version === 2) return withCategories(current, true);
     const state = current as State;
     return {
+      ...(current.version === 5 ? {} : settings(true)),
       ...state,
-      version: 4, // v3 -> v4 only adds the allowlist
+      version: 5,
       allowlist: state.allowlist ?? [],
       // Categories added by an update get their default, existing choices stay.
       categories: { ...defaultCategories(), ...state.categories },
@@ -96,10 +112,11 @@ export function loadState(stored: Record<string, unknown>, now: number): State {
     }
   }
 
+  const fromBlockX = LEGACY_KEYS.some((key) => stored[key] !== undefined);
   return withCategories({
     sites: patterns.map((p) => newSite(p, now)),
     pending,
     blockCount: typeof stored.blockCount === 'number' ? stored.blockCount : 0,
     removalDelayMinutes,
-  });
+  }, fromBlockX);
 }

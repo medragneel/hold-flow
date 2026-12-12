@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { browser } from 'wxt/browser';
-import { Button, Card } from '../../src/components/ui';
+import { Button, Card, PrivateWindowsNotice } from '../../src/components/ui';
+import { formatDelay } from '../../src/features/protection';
 import { send, useData, type Summary, type UrlInfo } from '../../src/ui/api';
 
 async function load() {
@@ -56,7 +57,9 @@ export default function App() {
         <h1 className="text-sm font-bold tracking-[0.2em]">HOLDFLOW</h1>
         {data && (
           <span className="rounded-full border border-line px-2 py-0.5 text-xs text-good">
-            Protected · {data.summary.removalDelayMinutes} min
+            {data.summary.protectionMode === 'protected'
+              ? `Protected · ${formatDelay(data.summary.removalDelayMinutes)}`
+              : 'Normal mode'}
           </span>
         )}
       </header>
@@ -66,6 +69,13 @@ export default function App() {
 
       {data && (
         <>
+          <PrivateWindowsNotice />
+          {!data.summary.onboardingCompleted && (
+            <Button onClick={async () => {
+              await browser.tabs.create({ url: browser.runtime.getURL('/onboarding.html') });
+              window.close();
+            }}>Finish setup</Button>
+          )}
           <Card><CurrentSite url={data.url} info={data.info} reload={reload} /></Card>
           <Card>
             <div className="flex justify-between">

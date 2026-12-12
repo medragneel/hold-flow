@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { send, useData, type DashboardState } from '../../src/ui/api';
-import { Blocklists, Exceptions, MySites, Overview } from './pages';
+import { Blocklists, Exceptions, MySites, Overview, Settings } from './pages';
 
 const PAGES = {
   overview: ['Overview', Overview],
   blocklists: ['Blocklists', Blocklists],
   sites: ['My sites', MySites],
   exceptions: ['Exceptions', Exceptions],
+  settings: ['Settings', Settings],
 } as const;
 type PageId = keyof typeof PAGES;
 

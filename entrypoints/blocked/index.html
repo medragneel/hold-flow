@@ -13,6 +13,13 @@
     p { color: #9ca3af; }
     button { margin-top: 24px; padding: 12px 24px; border: 0; border-radius: 8px; cursor: pointer;
       background: #6366f1; color: #fff; font: inherit; }
+    button.quiet { background: transparent; border: 1px solid #374151; }
+    .goal { color: #f9fafb; border-left: 3px solid #22d3ee; padding-left: 12px; text-align: left;
+      overflow-wrap: anywhere; }
+    .circle { width: 90px; height: 90px; margin: 24px auto 0; border-radius: 50%; background: #6366f1;
+      animation: breathe 10s ease-in-out infinite; }
+    @keyframes breathe { 0%, 100% { transform: scale(.6); } 40%, 50% { transform: scale(1); } }
+    @media (prefers-reduced-motion: reduce) { .circle { animation: none; } }
     button:focus-visible { outline: 3px solid #22d3ee; outline-offset: 2px; }
   </style>
 </head>
@@ -21,7 +28,13 @@
     <small>HOLDFLOW</small>
     <h1>You chose to stay focused.</h1>
     <p>You set this boundary for a reason. Take a moment and return to what matters.</p>
-    <button id="back" hidden>Go back</button>
+    <p id="goal" class="goal" hidden></p>
+    <div id="breath" class="breath" hidden>
+      <div class="circle"></div>
+      <p id="cue" role="status"></p>
+    </div>
+    <button id="breathe">Take a breath</button>
+    <button id="back" class="quiet" hidden>Go back</button>
   </main>
   <script type="module" src="./main.ts"></script>
 </body>

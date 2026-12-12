@@ -1,4 +1,4 @@
-# HOLDFLOW v0.4
+# HOLDFLOW v0.5
 
 ## First-time setup
 1. Copy BlockX's `default-blocklist.txt` to `public/blocklists/adult.txt`, and `icon.png` to `public/`.
@@ -19,6 +19,9 @@
 - [ ] Private window: enable "Run in Private Windows" in add-on settings, then confirm blocking.
 - [ ] Turn a category on, check a site in it, and confirm turning it off waits 30 minutes.
 - [ ] Allow a blocked domain: still blocked during the wait, open after confirming.
+- [ ] Fresh profile: setup opens once. Updating from BlockX: it does not.
+- [ ] The private-window warning disappears after allowing it in Add-ons.
+- [ ] Set a goal, visit a blocked site: the goal and breathing exercise show.
 - [ ] "Open dashboard" from the popup; import a file and export from My sites.
 
 ## List formats and exceptions
@@ -31,4 +34,4 @@
 ## Notes
 - Keep the add-on ID in `wxt.config.ts`, otherwise users lose their data.
 - Manifest V2 is kept on purpose for blocking `webRequest` in Firefox.
-- Not done yet: protection mode switching, daily statistics, onboarding.
+- Not done yet: strict mode, focus sessions, schedules, daily statistics.

@@ -39,6 +39,12 @@ export default defineBackground(() => {
     browser.tabs.update(tabId, { url: blockedPage, loadReplace: true } as any);
   });
 
+  browser.runtime.onInstalled.addListener(async ({ reason }) => {
+    if (await controller.installed(reason)) {
+      await browser.tabs.create({ url: url('/onboarding.html') });
+    }
+  });
+
   browser.runtime.onMessage.addListener(((raw: unknown, sender: { id?: string }) => {
     if (sender.id !== browser.runtime.id || !isMessage(raw)) {
       return Promise.resolve({ success: false, error: 'Rejected message' });

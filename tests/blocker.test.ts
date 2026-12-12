@@ -144,7 +144,7 @@ describe('categories', () => {
     const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
     const store = memory({ holdflow: old });
     await start(store).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 4, blockCount: 4, categories: { adult: true } });
+    expect(store.data.holdflow).toMatchObject({ version: 5, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
   });
 
   it('falls back to a minimal adult list if the file is unreadable', async () => {
@@ -272,6 +272,7 @@ describe('dashboard data', () => {
     await c.handle({ action: 'addPattern', pattern: 'mine.com' });
     expect(await c.handle({ action: 'getSummary' })).toEqual({
       blockCount: 0, siteCount: 1, activeCategories: ['Adult content'], removalDelayMinutes: 30,
+      protectionMode: 'protected', onboardingCompleted: false,
     });
   });
 
@@ -283,4 +284,83 @@ describe('dashboard data', () => {
     expect(await c.handle({ action: 'analyzeUrl', url: 'https://bad.com/' }))
       .toMatchObject({ blockedBy: ['Adult content'] });
   });
+});
+
+describe('protection modes and setup', () => {
+  async function setup(store = memory()) {
+    const clock = { time: 0 };
+    const c = createController(store, read('bad.com'), () => clock.time);
+    await c.ready;
+    const get = async () => (await c.handle({ action: 'getState' })) as any;
+    return { c, clock, get, store };
+  }
+  const normal = { action: 'setProtection', mode: 'normal', delayMinutes: 30 } as const;
+
+  it('makes weaker settings wait, applies stronger ones at once', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle({ action: 'setProtection', mode: 'protected', delayMinutes: 60 });
+    expect(await get()).toMatchObject({ removalDelayMinutes: 60, pendingProtection: null });
+    await c.handle({ action: 'setProtection', mode: 'protected', delayMinutes: 15 });
+    expect(await c.handle({ action: 'confirmProtection' })).toMatchObject({ success: false });
+    expect((await get()).removalDelayMinutes).toBe(60);
+    clock.time = 60 * 60_000;
+    await c.handle({ action: 'confirmProtection' });
+    expect((await get()).removalDelayMinutes).toBe(15);
+  });
+
+  it('removes immediately in normal mode, which itself needs the wait', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle({ action: 'addPattern', pattern: 'a.com' });
+    await c.handle({ action: 'requestRemoval', pattern: '*://*.a.com/*' });
+    await c.handle(normal);
+    expect((await get()).protectionMode).toBe('protected');
+    clock.time = 30 * 60_000;
+    await c.handle({ action: 'confirmProtection' });
+    await c.handle({ action: 'requestDisableCategory', category: 'adult' });
+    expect(c.isBlocked('https://bad.com/')).toBe(false);
+    await c.handle({ action: 'requestRemoval', pattern: '*://*.a.com/*' });
+    expect((await get()).sites).toEqual([]);
+    await c.handle({ action: 'setProtection', mode: 'protected', delayMinutes: 30 });
+    expect((await get()).protectionMode).toBe('protected');
+  });
+
+  const choose = { action: 'completeOnboarding', categories: ['social'], mode: 'protected',
+    delayMinutes: 60, goal: ' Study ' } as const;
+
+  it('applies first-run choices exactly once', async () => {
+    const { c, get } = await setup();
+    await c.handle({ ...choose, categories: ['social'] });
+    expect(await get()).toMatchObject({ goal: 'Study', categories: { adult: false, social: true } });
+    expect(await c.handle({ ...choose, categories: [] })).toMatchObject({ success: false });
+  });
+
+  it('closes setup after the first block', async () => {
+    const { c } = await setup();
+    await c.countBlock();
+    expect(await c.handle({ ...choose, categories: [] })).toMatchObject({ success: false });
+    expect(c.isBlocked('https://bad.com/')).toBe(true);
+  });
+
+  it('only shows setup on a real first install', async () => {
+    expect(await (await setup()).c.installed('install')).toBe(true);
+    expect(await (await setup(memory(legacy))).c.installed('install')).toBe(false);
+    const updated = await setup();
+    expect(await updated.c.installed('update')).toBe(false);
+    expect((await updated.get()).onboardingCompleted).toBe(true);
+  });
+});
+
+it('a change notice never leads to a read of the old state', async () => {
+  const store = memory();
+  const c = createController(store, read('bad.com'));
+  await c.ready;
+  let seen: any;
+  const set = store.set.bind(store);
+  store.set = async (items) => {
+    await set(items);
+    // like storage.onChanged: fires before the write call has returned
+    seen = c.handle({ action: 'getState' });
+  };
+  await c.handle({ action: 'addPattern', pattern: 'a.com' });
+  expect((await seen).sites).toHaveLength(1);
 });

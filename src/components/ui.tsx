@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { useNow } from '../ui/api';
+import { usePrivateAccess, useNow } from '../ui/api';
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
@@ -48,9 +48,12 @@ export function Button({ children, onClick, quiet, type = 'button' }: {
 export function Countdown({ until, onConfirm }: { until: number; onConfirm: () => unknown }) {
   const left = Math.max(0, Math.ceil((until - useNow()) / 1000));
   if (!left) return <Button onClick={onConfirm}>Confirm</Button>;
+  const two = (n: number) => String(n).padStart(2, '0');
+  const hours = Math.floor(left / 3600);
+  const minutes = Math.floor((left % 3600) / 60);
   return (
     <span className="tabular-nums text-muted">
-      {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+      {hours ? `${hours}:${two(minutes)}` : minutes}:{two(left % 60)}
     </span>
   );
 }
@@ -68,6 +71,18 @@ export function Row({ title, detail, children }: {
       </div>
       <div className="flex items-center gap-2">{children}</div>
     </li>
+  );
+}
+
+export function PrivateWindowsNotice() {
+  if (usePrivateAccess() !== false) return null;
+  return (
+    <div role="alert" className="rounded-xl border border-danger p-3">
+      <strong>Private windows are not protected.</strong>
+      <p className="text-muted">
+        Open Add-ons and themes (Ctrl+Shift+A), choose HOLDFLOW, then set “Run in Private Windows” to Allow.
+      </p>
+    </div>
   );
 }
 

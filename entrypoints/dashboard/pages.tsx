@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, Card, Countdown, Row, inputClass } from '../../src/components/ui';
+import { Button, Card, Countdown, PrivateWindowsNotice, Row, inputClass } from '../../src/components/ui';
 import { prettyPattern } from '../../src/core/patterns';
+import { DELAY_OPTIONS, MAX_GOAL_LENGTH, formatDelay, type ProtectionMode } from '../../src/features/protection';
 import { MAX_IMPORT_CHARS, type Message } from '../../src/services/messages';
 import { send, type DashboardState, type ReplyWith } from '../../src/ui/api';
 
@@ -31,6 +32,7 @@ export function Overview({ state, reload }: Props) {
 
   return (
     <>
+      <PrivateWindowsNotice />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map(([label, value]) => (
           <Card key={label}>
@@ -41,8 +43,9 @@ export function Overview({ state, reload }: Props) {
       </div>
       <Card title="Protection">
         <p className="mb-3 text-muted">
-          Removing a block, turning off a category or adding an exception takes{' '}
-          {state.removalDelayMinutes} minutes, then needs your confirmation.
+          {state.protectionMode === 'protected'
+            ? `Removing a block, turning off a category or adding an exception takes ${formatDelay(state.removalDelayMinutes)}, then needs your confirmation.`
+            : 'Normal mode: changes apply immediately.'}
         </p>
         <Button quiet onClick={() => act({ action: 'resetCount' })}>Reset counter</Button>
       </Card>
@@ -242,7 +245,8 @@ export function Exceptions({ state, reload }: Props) {
     if (!domain.trim()) return;
     const res = await send({ action: 'requestAllow', domain, scope: subdomains ? 'subdomains' : 'exact' })
       .catch(() => ({ success: false, error: 'Could not save' }));
-    setNotice(res.success ? 'Requested. Confirm it when the timer ends.' : res.error ?? 'Could not save');
+    const done = state.protectionMode === 'normal' ? 'Added.' : 'Requested. Confirm it when the timer ends.';
+    setNotice(res.success ? done : res.error ?? 'Could not save');
     if (res.success) setDomain('');
     reload();
   };
@@ -275,6 +279,76 @@ export function Exceptions({ state, reload }: Props) {
           ))}
         </ul>
         <Notice text={state.allowlist.length ? '' : 'No exceptions'} />
+      </Card>
+    </>
+  );
+}
+
+export function Settings({ state, reload }: Props) {
+  const act = useAction(reload);
+  const [mode, setMode] = useState<ProtectionMode>(state.protectionMode);
+  const [delay, setDelay] = useState(state.removalDelayMinutes);
+  const [goal, setGoal] = useState(state.goal);
+  const [saved, setSaved] = useState('');
+  const pending = state.pendingProtection;
+  const changed = mode !== state.protectionMode || delay !== state.removalDelayMinutes;
+  const describe = (m: ProtectionMode, d: number) =>
+    m === 'normal' ? 'Normal mode' : `Protected mode, ${formatDelay(d)} wait`;
+
+  return (
+    <>
+      <PrivateWindowsNotice />
+      <Card title="Protection">
+        <p className="mb-3 text-muted">Now: {describe(state.protectionMode, state.removalDelayMinutes)}</p>
+        <fieldset className="space-y-1">
+          <legend className="sr-only">Protection mode</legend>
+          <label className="block">
+            <input type="radio" name="mode" checked={mode === 'protected'} onChange={() => setMode('protected')} />{' '}
+            Protected: wait before anything is unblocked
+          </label>
+          <label className="block">
+            <input type="radio" name="mode" checked={mode === 'normal'} onChange={() => setMode('normal')} />{' '}
+            Normal: change lists freely
+          </label>
+          <label className="block text-muted">
+            <input type="radio" disabled /> Strict: coming with focus sessions
+          </label>
+        </fieldset>
+        <label className="my-3 block">
+          Waiting time{' '}
+          <select className={inputClass} value={delay} disabled={mode === 'normal'}
+            onChange={(e) => setDelay(Number(e.target.value))}>
+            {DELAY_OPTIONS.map((m) => <option key={m} value={m}>{formatDelay(m)}</option>)}
+          </select>
+        </label>
+        {changed && (
+          <Button onClick={() => act({ action: 'setProtection', mode, delayMinutes: delay })}>Apply</Button>
+        )}
+        {pending && (
+          <ul className="mt-2">
+            <Row title={describe(pending.mode, pending.delayMinutes)} detail="Weaker protection, waiting">
+              <Countdown until={pending.unlocksAt} onConfirm={() => act({ action: 'confirmProtection' })} />
+              <Button quiet onClick={async () => {
+                await act({ action: 'cancelProtection' });
+                setMode(state.protectionMode);
+                setDelay(state.removalDelayMinutes);
+              }}>Cancel</Button>
+            </Row>
+          </ul>
+        )}
+      </Card>
+      <Card title="Your goal">
+        <p className="mb-2 text-muted">Shown on the blocked page. Stays on this device.</p>
+        <input className={`${inputClass} w-full`} aria-label="Your goal" maxLength={MAX_GOAL_LENGTH}
+          placeholder="Finish my project by June" value={goal}
+          onChange={(e) => { setGoal(e.target.value); setSaved(''); }} />
+        <div className="mt-2">
+          <Button onClick={async () => {
+            await act({ action: 'setGoal', goal });
+            setSaved('Saved');
+          }}>Save goal</Button>
+        </div>
+        <Notice text={saved} />
       </Card>
     </>
   );
