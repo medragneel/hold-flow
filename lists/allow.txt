@@ -1,0 +1,22 @@
+# Sites that community lists must never block. One domain per line.
+# An entry removes that exact domain from the generated lists; its subdomains
+# are not touched. Add a site here when a list blocks it by mistake.
+google.com
+wikipedia.org
+github.com
+mozilla.org
+microsoft.com
+apple.com
+amazon.com
+reddit.com
+yahoo.com
+bing.com
+duckduckgo.com
+archive.org
+stackoverflow.com
+tumblr.com
+blogspot.com
+wordpress.com
+medium.com
+deviantart.com
+cloudflare.com

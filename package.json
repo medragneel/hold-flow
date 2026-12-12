@@ -1,6 +1,6 @@
 {
   "name": "holdflow",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,9 @@
     "build": "wxt build -b firefox --mv2",
     "zip": "wxt zip -b firefox --mv2",
     "compile": "wxt prepare && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lists:update": "tsx scripts/update-blocklists.ts",
+    "lists:check": "tsx scripts/validate-blocklists.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -17,6 +19,7 @@
     "@types/react-dom": "^19.3.0",
     "@wxt-dev/module-react": "^1.2.2",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wxt": "^0.21.5"

@@ -1,0 +1,94 @@
+{
+  "sources": [
+    {
+      "id": "blp-porn",
+      "name": "The Block List Project: Porn",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/porn.txt",
+      "category": "adult",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": true
+    },
+    {
+      "id": "blp-gambling",
+      "name": "The Block List Project: Gambling",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt",
+      "category": "gambling",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": true
+    },
+    {
+      "id": "blp-facebook",
+      "name": "The Block List Project: Facebook",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/facebook.txt",
+      "category": "social",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": true
+    },
+    {
+      "id": "blp-twitter",
+      "name": "The Block List Project: Twitter",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/twitter.txt",
+      "category": "social",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": true
+    },
+    {
+      "id": "blp-tiktok",
+      "name": "The Block List Project: TikTok",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/tiktok.txt",
+      "category": "social",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": true
+    },
+    {
+      "id": "blp-youtube",
+      "name": "The Block List Project: YouTube",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/youtube.txt",
+      "category": "streaming",
+      "format": "hosts",
+      "license": "Unlicense (public domain)",
+      "repository": "https://github.com/blocklistproject/Lists",
+      "enabled": false,
+      "note": "Reviewed and rejected: the file holds about 24,000 googlevideo.com server names, not youtube.com or its pages."
+    },
+    {
+      "id": "stevenblack-porn",
+      "name": "StevenBlack hosts: porn extension",
+      "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts",
+      "category": "adult",
+      "format": "hosts",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/StevenBlack/hosts/blob/master/license.txt",
+      "repository": "https://github.com/StevenBlack/hosts",
+      "enabled": false,
+      "note": "Reviewed and left off: this file is the unified ad/malware list plus the porn extension, so it would also block ad and tracker domains."
+    },
+    {
+      "id": "hagezi-nsfw",
+      "name": "HaGeZi DNS Blocklists: NSFW",
+      "url": "",
+      "category": "adult",
+      "format": "plain",
+      "license": "GPL-3.0",
+      "licenseUrl": "https://github.com/hagezi/dns-blocklists/blob/main/LICENSE",
+      "repository": "https://github.com/hagezi/dns-blocklists",
+      "enabled": false,
+      "note": "GPL-3.0: bundling its lists would require releasing HOLDFLOW under a GPL-compatible license. Decide the license first, then confirm the file URL in the repository."
+    }
+  ]
+}

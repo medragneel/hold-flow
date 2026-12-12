@@ -1,10 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createController } from '../src/core/controller';
 import { createMatcher } from '../src/core/matcher';
 import { toDefaultPattern, toPattern } from '../src/core/patterns';
 import { blocklistCatalog } from '../src/features/blocklists/catalog';
 import { parseList } from '../src/features/blocklists/parser';
+import { listSize, loadLists, loadMeta, parseListFile } from '../src/features/blocklists/loader';
+import {
+  buildCategory, checkCategory, checkSource, combine, compile, extractDomains, parseAllowList, validateCompiled,
+  type SourceConfig,
+} from '../src/features/blocklists/updater';
 import { isMessage } from '../src/services/messages';
 import { loadState } from '../src/core/state';
 
@@ -40,9 +45,9 @@ describe('patterns and matching', () => {
   });
 });
 
-/** Reads the real starter lists; only the adult file is faked. */
+/** Reads the small hand-picked lists (fast); the adult file is faked. */
 const read = (adult: string) => async (file: string) =>
-  file === 'blocklists/adult.txt' ? adult : readFileSync(`public/${file}`, 'utf8');
+  file === 'blocklists/adult.txt' ? adult : readFileSync(`lists/curated/${file.replace('blocklists/', '')}`, 'utf8');
 
 function memory(initial: Record<string, unknown> = {}) {
   const data = { ...initial };
@@ -171,10 +176,10 @@ describe('categories', () => {
     expect(c.isBlocked('https://bad.com/')).toBe(true);
   });
 
-  it('ships a non-empty, valid file for every built-in category', () => {
+  it('has a non-empty, valid hand-picked file for every category but adult', () => {
     for (const { id, file } of blocklistCatalog) {
-      if (id === 'adult') continue; // copied from BlockX by the developer
-      const { entries, rejected } = parseList(readFileSync(`public/${file}`, 'utf8'));
+      if (id === 'adult') continue; // community list only; BlockX's can be added in lists/curated
+      const { entries, rejected } = parseList(readFileSync(`lists/curated/${file.replace('blocklists/', '')}`, 'utf8'));
       expect(entries.length).toBeGreaterThan(0);
       expect(rejected).toEqual([]);
     }
@@ -663,4 +668,167 @@ describe('statistics', () => {
     expect(store.data.holdflow).toMatchObject({ version: 8, blockCount: 4, retentionDays: 90, dailyFocusGoal: 0 });
     expect(((await c.handle({ action: 'getStats' })) as any).totals).toMatchObject({ focusMinutes: 25, sessions: 1, blocked: 0 });
   });
+});
+
+const src = (id: string, extra: Partial<SourceConfig> = {}): SourceConfig => ({
+  id, name: id, url: `https://example.com/${id}`, category: 'adult', format: 'hosts', license: 'Unlicense',
+  enabled: true, ...extra,
+});
+const hosts = (names: string[]) => `# list\n${names.map((n) => `0.0.0.0 ${n}`).join('\n')}\n`;
+const many = (n: number, suffix = 'example.com') => Array.from({ length: n }, (_, i) => `site${i}.${suffix}`);
+
+describe('domain-set matching', () => {
+  const match = createMatcher(['*://*.reddit.com/r/secret*'], new Set(['bad.com', 'x.co.uk']));
+  it('blocks the site, its subdomains and any page', () => {
+    expect(match('https://bad.com/')).toBe(true);
+    expect(match('https://www.bad.com/a/b?c=1')).toBe(true);
+    expect(match('https://deep.sub.bad.com/')).toBe(true);
+    expect(match('wss://bad.com/socket')).toBe(true);
+  });
+  it('does not match look-alikes, parents, other schemes or other sites', () => {
+    expect(match('https://notbad.com/')).toBe(false);
+    expect(match('https://bad.com.evil.org/')).toBe(false);
+    expect(match('https://com/')).toBe(false);
+    expect(match('ftp://bad.com/')).toBe(false);
+    expect(match('about:blank')).toBe(false);
+    expect(match('https://co.uk/')).toBe(false);
+  });
+  it('still applies path rules alongside', () => {
+    expect(match('https://reddit.com/r/secret/new')).toBe(true);
+    expect(match('https://reddit.com/r/other')).toBe(false);
+  });
+  it('turns whole-site patterns into set entries too', () => {
+    expect(createMatcher(['*://*.a.com/*'])('https://b.a.com/x')).toBe(true);
+  });
+});
+
+describe('compiled lists', () => {
+  it('load without the full parser and keep path rules', () => {
+    const text = compile(['a.com', 'b.org'], ['*://*.c.com/page*'], { category: 'x', sources: [src('s')], curated: true });
+    const { list, skipped } = parseListFile(text);
+    expect([...list.domains]).toEqual(['a.com', 'b.org']);
+    expect(list.patterns).toEqual(['*://*.c.com/page*']);
+    expect(skipped).toBe(0);
+  });
+  it('skip bad lines instead of trusting them', () => {
+    const { list, skipped } = parseListFile('# holdflow-list v1\ngood.com\nnot a domain\n<script>\nUPPER.com\n@@allow.com\n');
+    expect([...list.domains]).toEqual(['good.com']);
+    expect(skipped).toBe(4);
+  });
+  it('hand-written lists still use the normal parser', () => {
+    const { list } = parseListFile('bad.com\n0.0.0.0 other.com\nreddit.com/r/x\n');
+    expect(listSize(list)).toBe(3);
+    expect(list.domains.has('bad.com')).toBe(true);
+    expect(list.patterns).toHaveLength(1);
+  });
+  it('report where each list came from', async () => {
+    const files: Record<string, string> = {
+      'blocklists/meta.json': JSON.stringify({ version: 1, categories: { adult: { count: 3, updatedAt: 5, curated: 0, sources: [{ id: 'a', name: 'A', url: 'u', license: 'MIT', domains: 3 }] } } }),
+    };
+    expect((await loadMeta(async (f) => files[f] ?? Promise.reject(new Error('x')))).adult?.updatedAt).toBe(5);
+    expect(await loadMeta(async () => { throw new Error('missing'); })).toEqual({});
+    expect(await loadMeta(async () => '{not json')).toEqual({});
+    const c = createController(memory(), async (f) => files[f] ?? (f === 'blocklists/adult.txt' ? 'bad.com' : readFileSync(`lists/curated/${f.replace('blocklists/', '')}`, 'utf8')));
+    await c.ready;
+    const state = (await c.handle({ action: 'getState' })) as any;
+    const adult = state.categoryList.find((x: any) => x.id === 'adult');
+    expect(adult).toMatchObject({ updatedAt: 5, sources: [{ name: 'A', license: 'MIT' }] });
+    expect(state.categoryList.find((x: any) => x.id === 'news').updatedAt).toBeNull();
+  });
+  it('find entries of a compiled list when searching', async () => {
+    const files: Record<string, string> = { 'blocklists/adult.txt': '# holdflow-list v1\nsearchme.com\n' };
+    const c = createController(memory(), async (f) => files[f] ?? readFileSync(`lists/curated/${f.replace('blocklists/', '')}`, 'utf8'));
+    expect(await c.handle({ action: 'searchDomains', query: 'searchm' })).toEqual({ total: 1, matches: [{ entry: 'searchme.com', list: 'Adult content', enabled: true }] });
+    expect(c.isBlocked('https://www.searchme.com/x')).toBe(true);
+  });
+});
+
+describe('update pipeline', () => {
+  it('reads every supported format and skips paths', () => {
+    const got = extractDomains('# c\n0.0.0.0 a.com\nb.com\n||c.com^\n*.d.com\ne.com/page\n0.0.0.0 localhost\n');
+    expect(got.domains.sort()).toEqual(['a.com', 'b.com', 'c.com', 'd.com']);
+    expect(got.skippedPaths).toBe(1);
+  });
+  it('combines: dedupes, drops redundant subdomains, keeps curated, allows exact domains only', () => {
+    const out = combine([['a.com', 'x.a.com', 'B.org', 'b.org'], ['keep.net', 'sub.ok.com', 'ok.com']], new Set(['ok.com']), ['ok.com']);
+    expect(out.domains).toEqual(['a.com', 'b.org', 'keep.net', 'ok.com']);
+    expect(out.redundant).toBe(2); // x.a.com, and sub.ok.com covered by curated ok.com
+    const dropped = combine([['ok.com', 'sub.ok.com']], new Set(['ok.com']));
+    expect(dropped.domains).toEqual(['sub.ok.com']); // subdomains stay when only the parent is allowed
+    expect(dropped.allowed).toBe(1);
+  });
+  it('builds a valid file and reports sources', () => {
+    const built = buildCategory({
+      category: { id: 'adult', name: 'Adult' }, downloads: [{ source: src('s1'), text: hosts(many(50)) }],
+      curatedText: 'mine.com\nreddit.com/r/x\n', allow: new Set(['site3.example.com']),
+    });
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.count).toBe(51); // 49 community (one allowed away) + mine.com + the path rule
+    expect(validateCompiled(built.text, new Set(['site3.example.com']))).toEqual([]);
+    expect(built.meta.sources[0]).toMatchObject({ id: 's1', domains: 50, license: 'Unlicense' });
+    expect(built.text).toContain('# source: s1 (Unlicense)');
+    expect(built.text).not.toMatch(/20\d\d-\d\d-\d\d/); // no dates: unchanged lists give identical files
+  });
+  const previous = { count: 100, updatedAt: 1, curated: 0, sources: [{ id: 's1', name: 's1', url: 'u', license: 'x', domains: 100 }] };
+  const attempt = (text: string, prev = previous) =>
+    buildCategory({ category: { id: 'adult', name: 'Adult' }, downloads: [{ source: src('s1'), text }], curatedText: null, allow: new Set(), previous: prev });
+
+  it('refuses an empty download, an error page, and a list that shrank too much', () => {
+    expect(attempt('')).toMatchObject({ ok: false });
+    expect(attempt('<html><body>Rate limited</body></html>')).toMatchObject({ ok: false });
+    expect(attempt(hosts(many(40)))).toMatchObject({ ok: false, error: expect.stringContaining('down from 100') });
+    expect(attempt('not a list\n'.repeat(200))).toMatchObject({ ok: false });
+  });
+  it('refuses a file whose format changed', () => {
+    const mixed = hosts(many(100)) + '||bad^$third-party\n'.repeat(20) + '##.ad\n'.repeat(20);
+    expect(attempt(mixed)).toMatchObject({ ok: false, error: expect.stringContaining('not understood') });
+  });
+  it('accepts normal growth and small shrinkage', () => {
+    expect(attempt(hosts(many(150)))).toMatchObject({ ok: true });
+    expect(attempt(hosts(many(80)))).toMatchObject({ ok: true });
+  });
+  it('checks sources and categories directly', () => {
+    expect(checkSource('s', { domains: [], skippedPaths: 0, rejected: 0, lines: 0 }, undefined)).toMatch(/no usable/);
+    expect(checkCategory('c', 0, undefined)).toMatch(/empty/);
+    expect(checkCategory('c', 69, 100)).toMatch(/down from/);
+    expect(checkCategory('c', 70, 100)).toBeNull();
+  });
+  it('validation catches a damaged file', () => {
+    const good = compile(['a.com', 'b.com'], [], { category: 'x', sources: [], curated: false });
+    expect(validateCompiled(good)).toEqual([]);
+    expect(validateCompiled(good.replace('# domains: 2', '# domains: 9'))).toHaveLength(1);
+    expect(validateCompiled(good + 'a.com\n')[0]).toMatch(/duplicate/);
+    expect(validateCompiled(good + 'x.a.com\n').some((p) => /redundant/.test(p))).toBe(true);
+    expect(validateCompiled(good, new Set(['a.com']))[0]).toMatch(/allow-listed/);
+    expect(validateCompiled('a.com\n')).toEqual(['missing header']);
+  });
+  it('parses the allow list', () => {
+    expect([...parseAllowList('# note\nGoogle.com # inline\n\nnot a host\n')]).toEqual(['google.com']);
+  });
+});
+
+describe('bundled lists', () => {
+  const allow = parseAllowList(readFileSync('lists/allow.txt', 'utf8'));
+  const curatedOf = (file: string) => new Set(parseList(readFileSync(`lists/curated/${file}`, 'utf8')).entries);
+
+  it('are valid, match meta.json, and do not block allow-listed sites', () => {
+    const meta = JSON.parse(readFileSync('public/blocklists/meta.json', 'utf8')).categories;
+    for (const c of blocklistCatalog) {
+      const file = c.file.replace('blocklists/', '');
+      const text = readFileSync(`public/blocklists/${file}`, 'utf8');
+      if (!text.startsWith('# holdflow-list v1')) continue; // placeholder or hand-written
+      const curated = existsSync(`lists/curated/${file}`) ? curatedOf(file) : new Set<string>();
+      expect(validateCompiled(text, new Set([...allow].filter((a) => !curated.has(a))))).toEqual([]);
+      const { list } = parseListFile(text);
+      expect(meta[c.id].count).toBe(list.domains.size + list.patterns.length);
+    }
+  }, 60_000);
+  it('keep reddit.com and wikipedia.org open while adult is on', async () => {
+    const lists = await loadLists(async (f) => readFileSync(`public/${f}`, 'utf8'));
+    const match = createMatcher(lists.adult.patterns, lists.adult.domains);
+    expect(match('https://www.reddit.com/r/all')).toBe(false);
+    expect(match('https://en.wikipedia.org/')).toBe(false);
+    expect(match('https://pornhub.com/')).toBe(true);
+  }, 60_000);
 });

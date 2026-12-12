@@ -115,7 +115,12 @@ export function Blocklists({ state, reload }: Props) {
               <Row
                 key={c.id}
                 title={<>{c.name} {on && <span className="text-xs text-good">On</span>}</>}
-                detail={`${c.description} · ${c.count} entries · Built-in`}
+                detail={[
+                  c.description,
+                  `${c.count.toLocaleString()} entries`,
+                  c.sources.length ? `from ${c.sources.map((s) => s.name.replace(/^The Block List Project: /, 'Block List Project: ')).join(', ')}` : 'Built-in',
+                  c.updatedAt ? `updated ${new Date(c.updatedAt).toLocaleDateString()}` : '',
+                ].filter(Boolean).join(' · ')}
               >
                 {!on && <Button onClick={keep}>Turn on</Button>}
                 {on && !until && (
@@ -133,6 +138,14 @@ export function Blocklists({ state, reload }: Props) {
         </ul>
       </Card>
       <Search />
+      <Card title="Where the lists come from">
+        <ul>
+          {[...new Map(state.categoryList.flatMap((c) => c.sources).map((s) => [s.name, s])).values()].map((s) => (
+            <Row key={s.name} title={s.name} detail={`License: ${s.license}`} />
+          ))}
+        </ul>
+        <Notice text={state.categoryList.some((c) => c.sources.length) ? 'Lists are bundled with the extension and update when the extension does. Nothing is downloaded while you browse.' : 'No community lists are bundled.'} />
+      </Card>
     </>
   );
 }

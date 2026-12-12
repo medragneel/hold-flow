@@ -44,10 +44,25 @@ function pathTest(rulePath: string): Rule['test'] {
   };
 }
 
-export function createMatcher(patterns: Iterable<string>): Matcher {
+const NO_DOMAINS: ReadonlySet<string> = new Set();
+const WHOLE_DOMAIN = /^\*:\/\/\*\.([^/*]+)\/\*$/;
+
+/**
+ * `domains` are whole sites (subdomains included, any page). They live in a set
+ * that is checked by walking up the host name, which stays fast and light for
+ * lists with hundreds of thousands of entries. Patterns of that same shape are
+ * moved into a set too; everything else keeps a rule with a path test.
+ */
+export function createMatcher(patterns: Iterable<string>, domains: ReadonlySet<string> = NO_DOMAINS): Matcher {
   const byHost = new Map<string, Rule[]>();
+  const whole = new Set<string>();
 
   for (const pattern of patterns) {
+    const w = WHOLE_DOMAIN.exec(pattern);
+    if (w) {
+      whole.add(w[1]!.toLowerCase());
+      continue;
+    }
     const m = /^(\*|https?):\/\/([^/]+)(\/.*)$/.exec(pattern);
     if (!m) continue;
     const [, scheme, rawHost, path] = m as unknown as [string, string, string, string];
@@ -70,6 +85,10 @@ export function createMatcher(patterns: Iterable<string>): Matcher {
     const host = url.hostname.toLowerCase().replace(/\.+$/, '');
     const labels = host.split('.');
     const candidates = [...labels.map((_, i) => labels.slice(i).join('.')), '*'];
+
+    if (domains.size || whole.size) {
+      for (const candidate of candidates) if (domains.has(candidate) || whole.has(candidate)) return true;
+    }
 
     return candidates.some((candidate) =>
       (byHost.get(candidate) ?? []).some((rule) => {

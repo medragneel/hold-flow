@@ -1,0 +1,11 @@
+# HOLDFLOW starter list: social-media. One domain per line.
+facebook.com
+instagram.com
+tiktok.com
+x.com
+twitter.com
+snapchat.com
+pinterest.com
+threads.net
+threads.com
+tumblr.com

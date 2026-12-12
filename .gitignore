@@ -1,3 +1,4 @@
-node_modules
-.output
-.wxt
+lists/backup/
+node_modules/
+.output/
+.wxt/

@@ -6,7 +6,7 @@ import { weakens, type Protection } from '../features/protection';
 import { parseList } from '../features/blocklists/parser';
 import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
 import { blocklistCatalog } from '../features/blocklists/catalog';
-import { loadLists, type Lists, type ReadFile } from '../features/blocklists/loader';
+import { listSize, loadLists, loadMeta, type ListMeta, type Lists, type ReadFile } from '../features/blocklists/loader';
 import { createMatcher, type Matcher } from './matcher';
 import { domainOf, normalizeHost, prettyPattern, toPattern } from './patterns';
 import { LEGACY_KEYS, STORAGE_KEY, loadState, newSite, type State } from './state';
@@ -23,6 +23,7 @@ export function createController(
   now: () => number = Date.now,
 ) {
   let lists: Lists | null = null;
+  let meta: ListMeta = {};
   let state: State | null = null;
   // One matcher per category, built once: toggling never re-parses a list.
   let categoryMatchers: [string, Matcher][] = [];
@@ -59,7 +60,8 @@ export function createController(
 
   async function init() {
     lists = await loadLists(readFile); // defaults protect even if storage fails below
-    categoryMatchers = blocklistCatalog.map((c) => [c.id, createMatcher(lists![c.id])]);
+    meta = await loadMeta(readFile);
+    categoryMatchers = blocklistCatalog.map((c) => [c.id, createMatcher(lists![c.id].patterns, lists![c.id].domains)]);
     try {
       const loaded = loadState(await storage.get([STORAGE_KEY, ...LEGACY_KEYS]), now());
       state = loaded;
@@ -210,7 +212,9 @@ export function createController(
             name: c.name,
             description: c.description,
             source: c.source,
-            count: lists?.[c.id].length ?? 0,
+            count: lists ? listSize(lists[c.id]) : 0,
+            updatedAt: meta[c.id]?.updatedAt ?? null,
+            sources: (meta[c.id]?.sources ?? []).map((s) => ({ name: s.name, license: s.license, url: s.url })),
           })),
         };
 
@@ -379,17 +383,16 @@ export function createController(
         if (query.length < 2) return { matches: [], total: 0 };
         const matches: { entry: string; list: string; enabled: boolean }[] = [];
         let total = 0;
-        const scan = (patterns: string[], list: string, enabled: boolean) => {
-          for (const pattern of patterns) {
-            const entry = prettyPattern(pattern);
-            if (!entry.toLowerCase().includes(query)) continue;
-            total++;
-            if (matches.length < 50) matches.push({ entry, list, enabled });
-          }
+        const hit = (entry: string, list: string, enabled: boolean) => {
+          if (!entry.toLowerCase().includes(query)) return;
+          total++;
+          if (matches.length < 50) matches.push({ entry, list, enabled });
         };
-        scan(state?.sites.map((s) => s.pattern) ?? [], 'Your sites', true);
+        for (const s of state?.sites ?? []) hit(prettyPattern(s.pattern), 'Your sites', true);
         for (const c of blocklistCatalog) {
-          scan(lists?.[c.id] ?? [], c.name, !!state?.categories[c.id]);
+          const enabled = !!state?.categories[c.id];
+          for (const d of lists?.[c.id].domains ?? []) hit(d, c.name, enabled);
+          for (const p of lists?.[c.id].patterns ?? []) hit(prettyPattern(p), c.name, enabled);
         }
         return { matches, total };
       }

@@ -1,0 +1,9 @@
+# HOLDFLOW starter list: shopping. One domain per line.
+amazon.com
+amazon.fr
+aliexpress.com
+temu.com
+shein.com
+ebay.com
+ouedkniss.com
+jumia.dz

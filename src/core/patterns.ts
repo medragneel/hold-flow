@@ -6,7 +6,7 @@
  *   *://*.site.com/page*          prefix match (BlockX entries, default list)
  */
 const PATTERN_RE = /^(\*|https?):\/\/(\*|\*\.[^/*]+|[^/*]+)(\/.*)$/;
-const HOST_RE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/;
+export const HOST_RE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/;
 const TRACKING_PARAM = /^(utm_.*|fbclid|gclid)$/i;
 
 export const isValidPattern = (p: unknown): p is string =>

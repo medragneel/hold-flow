@@ -1,0 +1,11 @@
+# HOLDFLOW starter list: streaming. One domain per line.
+youtube.com
+netflix.com
+twitch.tv
+primevideo.com
+disneyplus.com
+dailymotion.com
+crunchyroll.com
+shahid.mbc.net
+kick.com
+hulu.com

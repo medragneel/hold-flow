@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "categories": {
+    "adult": {
+      "count": 937158,
+      "curated": 0,
+      "sources": [
+        {
+          "id": "blp-porn",
+          "name": "The Block List Project: Porn",
+          "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/porn.txt",
+          "license": "Unlicense (public domain)",
+          "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+          "domains": 952250
+        }
+      ],
+      "updatedAt": 1797081257679
+    },
+    "social": {
+      "count": 406,
+      "curated": 10,
+      "sources": [
+        {
+          "id": "blp-facebook",
+          "name": "The Block List Project: Facebook",
+          "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/facebook.txt",
+          "license": "Unlicense (public domain)",
+          "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+          "domains": 21335
+        },
+        {
+          "id": "blp-twitter",
+          "name": "The Block List Project: Twitter",
+          "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/twitter.txt",
+          "license": "Unlicense (public domain)",
+          "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+          "domains": 1185
+        },
+        {
+          "id": "blp-tiktok",
+          "name": "The Block List Project: TikTok",
+          "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/tiktok.txt",
+          "license": "Unlicense (public domain)",
+          "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+          "domains": 3697
+        }
+      ],
+      "updatedAt": 1797081282392
+    },
+    "streaming": {
+      "count": 10,
+      "curated": 10,
+      "sources": [],
+      "updatedAt": 1797081257984
+    },
+    "gaming": {
+      "count": 10,
+      "curated": 10,
+      "sources": [],
+      "updatedAt": 1797081257985
+    },
+    "gambling": {
+      "count": 342619,
+      "curated": 15,
+      "sources": [
+        {
+          "id": "blp-gambling",
+          "name": "The Block List Project: Gambling",
+          "url": "https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt",
+          "license": "Unlicense (public domain)",
+          "licenseUrl": "https://github.com/blocklistproject/Lists/blob/master/LICENSE",
+          "domains": 342623
+        }
+      ],
+      "updatedAt": 1797081260508
+    },
+    "shopping": {
+      "count": 8,
+      "curated": 8,
+      "sources": [],
+      "updatedAt": 1797081285037
+    },
+    "forums": {
+      "count": 3,
+      "curated": 3,
+      "sources": [],
+      "updatedAt": 1797081285039
+    },
+    "news": {
+      "count": 9,
+      "curated": 9,
+      "sources": [],
+      "updatedAt": 1797081260515
+    }
+  }
+}
