@@ -1,3 +1,4 @@
+import { isMinutes } from '../features/focus';
 import { MAX_GOAL_LENGTH, isProtection, type ProtectionMode } from '../features/protection';
 import type { Scope } from '../features/allowlist';
 import { isCategoryId, type CategoryId } from '../features/blocklists/catalog';
@@ -8,6 +9,8 @@ export type Message =
   | { action: 'getState' | 'getSummary' | 'resetCount' }
   | { action: 'searchDomains'; query: string }
   | { action: 'getGoal' | 'confirmProtection' | 'cancelProtection' }
+  | { action: 'pauseFocus' | 'resumeFocus' | 'cancelFocus' }
+  | { action: 'startFocus'; minutes: number; categories: CategoryId[] }
   | { action: 'setProtection'; mode: ProtectionMode; delayMinutes: number }
   | { action: 'setGoal'; goal: string }
   | {
@@ -40,6 +43,9 @@ export function isMessage(raw: unknown): raw is Message {
     case 'getState':
     case 'getSummary':
     case 'getGoal':
+    case 'pauseFocus':
+    case 'resumeFocus':
+    case 'cancelFocus':
     case 'confirmProtection':
     case 'cancelProtection':
     case 'resetCount':
@@ -50,6 +56,9 @@ export function isMessage(raw: unknown): raw is Message {
       return isCategoryId(m.category);
     case 'analyzeUrl':
       return isString(m.url);
+    case 'startFocus':
+      return isMinutes(m.minutes) && Array.isArray(m.categories) && m.categories.length > 0 &&
+        m.categories.every(isCategoryId);
     case 'setProtection':
       return isProtection(m.mode, m.delayMinutes);
     case 'setGoal':

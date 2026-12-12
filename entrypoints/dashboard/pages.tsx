@@ -3,7 +3,9 @@ import { Button, Card, Countdown, PrivateWindowsNotice, Row, inputClass } from '
 import { prettyPattern } from '../../src/core/patterns';
 import { DELAY_OPTIONS, MAX_GOAL_LENGTH, formatDelay, type ProtectionMode } from '../../src/features/protection';
 import { MAX_IMPORT_CHARS, type Message } from '../../src/services/messages';
-import { send, type DashboardState, type ReplyWith } from '../../src/ui/api';
+import { isMinutes, MAX_MINUTES, MIN_MINUTES, PRESETS } from '../../src/features/focus';
+import { blocklistCatalog, type CategoryId } from '../../src/features/blocklists/catalog';
+import { send, useNow, type DashboardState, type ReplyWith } from '../../src/ui/api';
 
 interface Props {
   state: DashboardState;
@@ -12,8 +14,16 @@ interface Props {
 
 /** Sends a message, then refreshes the screen. */
 const useAction = (reload: () => void) => async (msg: Message) => {
-  await send(msg);
+  const res = await send(msg);
   reload();
+  if (res && res.success === false) throw new Error(res.error ?? 'Failed, retry');
+};
+
+const clock = (ms: number) => {
+  const total = Math.round(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(total / 3600);
+  return `${h ? `${h}:${two(Math.floor((total % 3600) / 60))}` : Math.floor(total / 60)}:${two(total % 60)}`;
 };
 
 const Notice = ({ text }: { text: string }) => (
@@ -43,7 +53,7 @@ export function Overview({ state, reload }: Props) {
       </div>
       <Card title="Protection">
         <p className="mb-3 text-muted">
-          {state.protectionMode === 'protected'
+          {state.protectionMode !== 'normal'
             ? `Removing a block, turning off a category or adding an exception takes ${formatDelay(state.removalDelayMinutes)}, then needs your confirmation.`
             : 'Normal mode: changes apply immediately.'}
         </p>
@@ -293,7 +303,7 @@ export function Settings({ state, reload }: Props) {
   const pending = state.pendingProtection;
   const changed = mode !== state.protectionMode || delay !== state.removalDelayMinutes;
   const describe = (m: ProtectionMode, d: number) =>
-    m === 'normal' ? 'Normal mode' : `Protected mode, ${formatDelay(d)} wait`;
+    m === 'normal' ? 'Normal mode' : `${m === 'strict' ? 'Strict' : 'Protected'} mode, ${formatDelay(d)} wait`;
 
   return (
     <>
@@ -310,8 +320,9 @@ export function Settings({ state, reload }: Props) {
             <input type="radio" name="mode" checked={mode === 'normal'} onChange={() => setMode('normal')} />{' '}
             Normal: change lists freely
           </label>
-          <label className="block text-muted">
-            <input type="radio" disabled /> Strict: coming with focus sessions
+          <label className="block">
+            <input type="radio" name="mode" checked={mode === 'strict'} onChange={() => setMode('strict')} />{' '}
+            Strict: protected, and nothing can be unblocked while a focus session runs
           </label>
         </fieldset>
         <label className="my-3 block">
@@ -321,7 +332,10 @@ export function Settings({ state, reload }: Props) {
             {DELAY_OPTIONS.map((m) => <option key={m} value={m}>{formatDelay(m)}</option>)}
           </select>
         </label>
-        {changed && (
+        {state.locked && (
+          <p className="text-danger">Locked until the running focus session ends.</p>
+        )}
+        {changed && !state.locked && (
           <Button onClick={() => act({ action: 'setProtection', mode, delayMinutes: delay })}>Apply</Button>
         )}
         {pending && (
@@ -349,6 +363,88 @@ export function Settings({ state, reload }: Props) {
           }}>Save goal</Button>
         </div>
         <Notice text={saved} />
+      </Card>
+    </>
+  );
+}
+
+export function Focus({ state, reload }: Props) {
+  const act = useAction(reload);
+  const now = useNow();
+  const [minutes, setMinutes] = useState(25);
+  const [picked, setPicked] = useState<CategoryId[]>(['social', 'streaming']);
+  const [notice, setNotice] = useState('');
+  const focus = state.focus;
+
+  useEffect(() => {
+    if (focus && focus.endsAt !== null && now >= focus.endsAt) reload(); // time is up
+  }, [now, focus, reload]);
+
+  const left = focus ? (focus.endsAt === null ? focus.remainingMs : Math.max(0, focus.endsAt - now)) : 0;
+  const names = Object.fromEntries(state.categoryList.map((c) => [c.id, c.name]));
+  const toggle = (id: CategoryId) =>
+    setPicked((p) => (p.includes(id) ? p.filter((c) => c !== id) : [...p, id]));
+
+  const start = async () => {
+    if (!isMinutes(minutes)) return setNotice(`Choose ${MIN_MINUTES} to ${MAX_MINUTES} whole minutes`);
+    if (!picked.length) return setNotice('Choose at least one category');
+    setNotice('');
+    await act({ action: 'startFocus', minutes, categories: picked });
+  };
+
+  return (
+    <>
+      {focus ? (
+        <Card title="Focus session">
+          <div className="text-3xl font-semibold tabular-nums" role="timer" aria-label="Time left">
+            {clock(left)}
+          </div>
+          <p className="mb-3 text-muted">
+            {focus.paused ? 'Paused' : 'Running'} · blocking {focus.categories.join(', ')}
+          </p>
+          <div className="flex gap-2">
+            {focus.paused
+              ? <Button onClick={() => act({ action: 'resumeFocus' })}>Resume</Button>
+              : <Button quiet onClick={() => act({ action: 'pauseFocus' })}>Pause</Button>}
+            <Button quiet onClick={() => act({ action: 'cancelFocus' })}>End early</Button>
+          </div>
+          {state.locked && <p className="mt-2 text-xs text-muted">Strict mode: pause and end are locked until the time is up.</p>}
+        </Card>
+      ) : (
+        <Card title="Start a focus session">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            {PRESETS.map((m) => (
+              <button key={m} type="button" aria-pressed={minutes === m} onClick={() => setMinutes(m)}
+                className={`rounded-lg border px-3 py-1.5 ${minutes === m ? 'border-accent bg-accent text-white' : 'border-line'}`}>
+                {m} min
+              </button>
+            ))}
+            <label className="text-muted">
+              Custom{' '}
+              <input type="number" className={`${inputClass} w-20`} min={MIN_MINUTES} max={MAX_MINUTES}
+                value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
+            </label>
+          </div>
+          <fieldset className="mb-3">
+            <legend className="mb-1 text-muted">Block during the session</legend>
+            {blocklistCatalog.map((c) => (
+              <label key={c.id} className="mr-4 inline-block py-0.5">
+                <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggle(c.id)} /> {c.name}
+              </label>
+            ))}
+          </fieldset>
+          <Button onClick={start}>Start</Button>
+          <Notice text={notice} />
+        </Card>
+      )}
+      <Card title="Recent sessions">
+        <ul>
+          {[...state.focusHistory].reverse().slice(0, 10).map((h) => (
+            <Row key={h.id} title={`${h.durationMinutes} min · ${h.status}`}
+              detail={`${new Date(h.startedAt).toLocaleString()} · ${h.categories.map((c) => names[c]).join(', ')}`} />
+          ))}
+        </ul>
+        <Notice text={state.focusHistory.length ? '' : 'No sessions yet'} />
       </Card>
     </>
   );

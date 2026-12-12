@@ -1,4 +1,5 @@
 import { covers, isAllowed, toAllowDomain } from '../features/allowlist';
+import { HISTORY_LIMIT, isActive, remainingMs, type FocusSession } from '../features/focus';
 import { weakens, type Protection } from '../features/protection';
 import { parseList } from '../features/blocklists/parser';
 import { MAX_IMPORT_ENTRIES, type Message } from '../services/messages';
@@ -36,7 +37,10 @@ export function createController(
     const names = categoryMatchers
       .filter(([id, match]) => {
         const category = blocklistCatalog.find((c) => c.id === id)!;
-        return (state?.categories[category.id] ?? category.enabledByDefault) && match(url);
+        const on = state?.categories[category.id] ?? category.enabledByDefault;
+        // A focus session blocks its categories even if they are normally off.
+        const inSession = isActive(state?.focusSession, now()) && state!.focusSession!.categories.includes(category.id);
+        return (on || inSession) && match(url);
       })
       .map(([id]) => blocklistCatalog.find((c) => c.id === id)!.name);
     return customMatcher(url) ? [...names, 'your list'] : names;
@@ -61,11 +65,48 @@ export function createController(
 
   const ready = init();
 
+  const LOCKED = { success: false, error: 'Locked until the focus session ends' } as const;
+  /** Strict mode: while a session runs, nothing can be unblocked. */
+  const locked = (d: State) => d.protectionMode === 'strict' && isActive(d.focusSession, now());
+
+  function record(d: State, s: FocusSession, status: 'completed' | 'cancelled', endedAt: number) {
+    d.focusHistory = [
+      ...d.focusHistory,
+      {
+        id: s.id, startedAt: s.startedAt, endedAt, status, categories: s.categories,
+        durationMinutes: Math.round((s.elapsedMs + (s.runningSince === null ? 0 : endedAt - s.runningSince)) / 60_000),
+      },
+    ].slice(-HISTORY_LIMIT);
+    d.focusSession = null;
+  }
+
+  /** Moves a session whose time is up into the history. */
+  function finalize(d: State) {
+    const s = d.focusSession;
+    if (s && remainingMs(s, now()) <= 0) {
+      record(d, s, 'completed', s.runningSince === null ? now() : s.runningSince + (s.durationMs - s.elapsedMs));
+    }
+  }
+
+  function focusView(d: State) {
+    const s = d.focusSession;
+    if (!isActive(s, now())) return null;
+    const left = remainingMs(s, now());
+    return {
+      categories: s.categories.map((id) => blocklistCatalog.find((c) => c.id === id)!.name),
+      durationMinutes: Math.round(s.durationMs / 60_000),
+      paused: s.runningSince === null,
+      remainingMs: left,
+      endsAt: s.runningSince === null ? null : now() + left,
+    };
+  }
+
   /** Writes run one at a time; memory only changes once storage succeeded. */
   function commit<T>(change: (draft: State) => T, rulesChanged = true): Promise<T> {
     const run = queue.then(async () => {
       if (!state) throw new Error('Saved settings are unavailable');
       const draft = structuredClone(state);
+      finalize(draft);
       const result = change(draft);
       await storage.set({ [STORAGE_KEY]: draft });
       state = draft;
@@ -140,11 +181,14 @@ export function createController(
   async function handle(msg: Message) {
     await ready;
     await queue; // a read never sees the state from before a pending write
+    if (state?.focusSession && !isActive(state.focusSession, now())) await commit(() => 0, false);
     switch (msg.action) {
       case 'getState':
         if (!state) throw new Error('Saved settings are unavailable');
         return {
           ...state,
+          focus: focusView(state),
+          locked: locked(state),
           allowlist: state.allowlist.map((e) => ({
             ...e,
             conflicts: blockedBy(`https://${e.domain}/`),
@@ -168,10 +212,47 @@ export function createController(
           removalDelayMinutes: state.removalDelayMinutes,
           protectionMode: state.protectionMode,
           onboardingCompleted: state.onboardingCompleted,
+          focus: focusView(state),
         };
 
       case 'getGoal':
-        return { goal: state?.goal ?? '' };
+        return { goal: state?.goal ?? '', focus: state ? focusView(state) : null };
+
+      case 'startFocus':
+        return commit((d) => {
+          if (d.focusSession) return { success: false, error: 'A session is already running' };
+          d.focusSession = {
+            id: `${now()}`, startedAt: now(), durationMs: msg.minutes * 60_000, elapsedMs: 0,
+            runningSince: now(), categories: [...new Set(msg.categories)],
+          };
+          return { success: true };
+        }, false);
+
+      case 'pauseFocus':
+        return commit((d) => {
+          const s = d.focusSession;
+          if (!s || s.runningSince === null) return { success: false, error: 'No running session' };
+          if (locked(d)) return LOCKED;
+          s.elapsedMs += now() - s.runningSince;
+          s.runningSince = null;
+          return { success: true };
+        }, false);
+
+      case 'resumeFocus':
+        return commit((d) => {
+          const s = d.focusSession;
+          if (!s || s.runningSince !== null) return { success: false, error: 'No paused session' };
+          s.runningSince = now();
+          return { success: true };
+        }, false);
+
+      case 'cancelFocus':
+        return commit((d) => {
+          if (!d.focusSession) return { success: false, error: 'No session' };
+          if (locked(d)) return LOCKED;
+          record(d, d.focusSession, 'cancelled', now());
+          return { success: true };
+        }, false);
 
       case 'setGoal':
         return commit((d) => {
@@ -181,6 +262,7 @@ export function createController(
 
       case 'setProtection':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           const from = { mode: d.protectionMode, delayMinutes: d.removalDelayMinutes };
           const to = { mode: msg.mode, delayMinutes: msg.delayMinutes };
           if (!weakens(from, to)) applyProtection(d, to);
@@ -190,6 +272,7 @@ export function createController(
 
       case 'confirmProtection':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           const next = d.pendingProtection;
           if (!next || now() < next.unlocksAt) return { success: false, error: 'locked' };
           applyProtection(d, next);
@@ -245,6 +328,7 @@ export function createController(
 
       case 'requestDisableCategory':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           if (!d.categories[msg.category]) return { success: false };
           if (!waitMs(d)) {
             d.categories[msg.category] = false;
@@ -255,6 +339,7 @@ export function createController(
 
       case 'disableCategory':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           const unlocksAt = d.pendingCategories[msg.category];
           if (!unlocksAt || now() < unlocksAt) return { success: false, error: 'locked' };
           d.categories[msg.category] = false;
@@ -293,6 +378,7 @@ export function createController(
         const domain = toAllowDomain(msg.domain);
         if (!domain) return { success: false, error: 'Enter a domain only, such as example.com' };
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           if (d.allowlist.some((e) => e.domain === domain)) {
             return { success: false, error: 'Already listed. Remove it first to change it.' };
           }
@@ -310,6 +396,7 @@ export function createController(
 
       case 'confirmAllow':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           const entry = d.allowlist.find((e) => e.domain === msg.domain);
           if (!entry || now() < entry.unlocksAt) return { success: false, error: 'locked' };
           entry.active = true;
@@ -326,6 +413,7 @@ export function createController(
       case 'requestRemoval':
         return commit((d) => {
           if (!d.sites.some((s) => s.id === msg.pattern)) return { success: false };
+          if (locked(d)) return LOCKED;
           if (!waitMs(d)) {
             d.sites = d.sites.filter((s) => s.id !== msg.pattern);
             delete d.pending[msg.pattern];
@@ -347,6 +435,7 @@ export function createController(
 
       case 'removePattern':
         return commit((d) => {
+          if (locked(d)) return LOCKED;
           const entry = d.pending[msg.pattern];
           if (!entry || now() < entry.unlocksAt) return { success: false, error: 'locked' };
           d.sites = d.sites.filter((s) => s.id !== msg.pattern);

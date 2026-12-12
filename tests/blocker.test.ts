@@ -5,6 +5,7 @@ import { createMatcher } from '../src/core/matcher';
 import { toDefaultPattern, toPattern } from '../src/core/patterns';
 import { blocklistCatalog } from '../src/features/blocklists/catalog';
 import { parseList } from '../src/features/blocklists/parser';
+import { isMessage } from '../src/services/messages';
 import { loadState } from '../src/core/state';
 
 const blocks = (input: string, url: string) => createMatcher([toPattern(input)!]).call(null, url);
@@ -144,7 +145,7 @@ describe('categories', () => {
     const old = { version: 2, sites: [], pending: {}, blockCount: 4, removalDelayMinutes: 30 };
     const store = memory({ holdflow: old });
     await start(store).ready;
-    expect(store.data.holdflow).toMatchObject({ version: 5, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
+    expect(store.data.holdflow).toMatchObject({ version: 6, onboardingCompleted: true, blockCount: 4, categories: { adult: true } });
   });
 
   it('falls back to a minimal adult list if the file is unreadable', async () => {
@@ -272,7 +273,7 @@ describe('dashboard data', () => {
     await c.handle({ action: 'addPattern', pattern: 'mine.com' });
     expect(await c.handle({ action: 'getSummary' })).toEqual({
       blockCount: 0, siteCount: 1, activeCategories: ['Adult content'], removalDelayMinutes: 30,
-      protectionMode: 'protected', onboardingCompleted: false,
+      protectionMode: 'protected', onboardingCompleted: false, focus: null,
     });
   });
 
@@ -363,4 +364,107 @@ it('a change notice never leads to a read of the old state', async () => {
   };
   await c.handle({ action: 'addPattern', pattern: 'a.com' });
   expect((await seen).sites).toHaveLength(1);
+});
+
+describe('focus sessions and strict mode', () => {
+  const MIN = 60_000;
+  async function setup() {
+    const clock = { time: 1_000_000 };
+    const c = createController(memory(), read('bad.com'), () => clock.time);
+    await c.ready;
+    const get = async () => (await c.handle({ action: 'getState' })) as any;
+    return { c, clock, get };
+  }
+  const start = { action: 'startFocus' as const, minutes: 25, categories: ['social' as const] };
+
+  it('blocks its categories only while it runs, then records it', async () => {
+    const { c, clock, get } = await setup();
+    expect(c.isBlocked('https://facebook.com/')).toBe(false);
+    await c.handle(start);
+    expect(c.isBlocked('https://facebook.com/')).toBe(true);
+    expect((await get()).focus).toMatchObject({ durationMinutes: 25, paused: false });
+    clock.time += 25 * MIN;
+    expect(c.isBlocked('https://facebook.com/')).toBe(false);
+    const state = await get();
+    expect(state.focus).toBeNull();
+    expect(state.focusHistory).toMatchObject([{ status: 'completed', durationMinutes: 25 }]);
+    expect(state.categories.social).toBe(false);
+  });
+
+  it('pauses and resumes without losing time, and allows one session at a time', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle(start);
+    clock.time += 10 * MIN;
+    await c.handle({ action: 'pauseFocus' });
+    clock.time += 60 * MIN;
+    expect((await get()).focus).toMatchObject({ paused: true, remainingMs: 15 * MIN });
+    expect(await c.handle(start)).toMatchObject({ success: false });
+    await c.handle({ action: 'resumeFocus' });
+    clock.time += 14 * MIN;
+    expect((await get()).focus).not.toBeNull();
+    clock.time += 1 * MIN;
+    expect((await get()).focus).toBeNull();
+  });
+
+  it('cancelling records a shorter, cancelled session', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle(start);
+    clock.time += 5 * MIN;
+    await c.handle({ action: 'cancelFocus' });
+    expect((await get()).focusHistory).toMatchObject([{ status: 'cancelled', durationMinutes: 5 }]);
+  });
+
+  it('strict mode locks every way of unblocking during a session', async () => {
+    const { c, clock, get } = await setup();
+    await c.handle({ action: 'addPattern', pattern: 'mine.com' });
+    await c.handle({ action: 'requestRemoval', pattern: '*://*.mine.com/*' });
+    await c.handle({ action: 'requestDisableCategory', category: 'adult' });
+    await c.handle({ action: 'requestAllow', domain: 'bad.com', scope: 'exact' });
+    await c.handle({ action: 'setProtection', mode: 'strict', delayMinutes: 30 });
+    expect((await get()).protectionMode).toBe('strict');
+    await c.handle(start);
+    clock.time += 30 * MIN;
+    await c.handle({ action: 'startFocus', minutes: 60, categories: ['social'] }); // already ended: starts a new one
+    const locked = { success: false, error: expect.stringContaining('Locked') };
+    for (const msg of [
+      { action: 'removePattern', pattern: '*://*.mine.com/*' },
+      { action: 'disableCategory', category: 'adult' },
+      { action: 'confirmAllow', domain: 'bad.com' },
+      { action: 'requestAllow', domain: 'other.com', scope: 'exact' },
+      { action: 'requestRemoval', pattern: '*://*.mine.com/*' },
+      { action: 'requestDisableCategory', category: 'social' },
+      { action: 'setProtection', mode: 'normal', delayMinutes: 30 },
+      { action: 'pauseFocus' },
+      { action: 'cancelFocus' },
+    ] as const) expect(await c.handle(msg)).toMatchObject(locked);
+    expect((await get()).locked).toBe(true);
+    // adding protection still works
+    expect(await c.handle({ action: 'addPattern', pattern: 'new.com' })).toMatchObject({ success: true });
+    clock.time += 60 * MIN;
+    expect((await get()).locked).toBe(false);
+    expect(await c.handle({ action: 'removePattern', pattern: '*://*.mine.com/*' })).toMatchObject({ success: true });
+  });
+
+  it('protected mode does not lock, strict outside a session still waits', async () => {
+    const { c, get } = await setup();
+    await c.handle(start);
+    expect(await c.handle({ action: 'cancelFocus' })).toMatchObject({ success: true });
+    await c.handle({ action: 'setProtection', mode: 'strict', delayMinutes: 30 });
+    await c.handle({ action: 'setProtection', mode: 'protected', delayMinutes: 30 });
+    expect((await get()).protectionMode).toBe('strict');
+    expect((await get()).pendingProtection).not.toBeNull();
+  });
+
+  it('upgrades v5 storage and validates session requests', async () => {
+    const old = { version: 5, sites: [], pending: {}, pendingCategories: {}, allowlist: [], blockCount: 2,
+      removalDelayMinutes: 30, protectionMode: 'protected', pendingProtection: null,
+      onboardingCompleted: true, goal: 'x', categories: { adult: true } };
+    const store = memory({ holdflow: old });
+    await createController(store, read('bad.com')).ready;
+    expect(store.data.holdflow).toMatchObject({ version: 6, focusSession: null, focusHistory: [], goal: 'x' });
+    expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'] })).toBe(true);
+    for (const bad of [{ minutes: 0 }, { minutes: 25.5 }, { minutes: 9999 }, { categories: [] }, { categories: ['nope'] }]) {
+      expect(isMessage({ action: 'startFocus', minutes: 25, categories: ['social'], ...bad })).toBe(false);
+    }
+  });
 });

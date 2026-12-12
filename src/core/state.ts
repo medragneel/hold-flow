@@ -1,4 +1,5 @@
 import type { AllowlistedSite } from '../features/allowlist';
+import type { FocusRecord, FocusSession } from '../features/focus';
 import type { Protection, ProtectionMode } from '../features/protection';
 import { blocklistCatalog, type CategoryId } from '../features/blocklists/catalog';
 import { domainOf, isValidPattern } from './patterns';
@@ -22,7 +23,9 @@ export interface PendingRemoval {
 }
 
 export interface State {
-  version: 5;
+  version: 6;
+  focusSession: FocusSession | null;
+  focusHistory: FocusRecord[];
   protectionMode: ProtectionMode;
   /** A change that weakens protection, waiting to be confirmed. */
   pendingProtection: (Protection & { unlocksAt: number }) | null;
@@ -55,7 +58,9 @@ const defaultCategories = () =>
 
 /** What v5 adds. Existing users are not sent through first-run setup. */
 const settings = (onboardingCompleted: boolean) => ({
-  version: 5 as const,
+  version: 6 as const,
+  focusSession: null as FocusSession | null,
+  focusHistory: [] as FocusRecord[],
   protectionMode: 'protected' as ProtectionMode,
   pendingProtection: null,
   onboardingCompleted,
@@ -78,15 +83,17 @@ const withCategories = (old: object, onboarded: boolean): State => ({
 export function loadState(stored: Record<string, unknown>, now: number): State {
   const current = stored[STORAGE_KEY] as { version?: number; sites?: unknown } | undefined;
   if (current !== undefined) {
-    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5].includes(current.version as number)) {
+    if (!Array.isArray(current?.sites) || ![2, 3, 4, 5, 6].includes(current.version as number)) {
       throw new Error('Unrecognised HOLDFLOW storage; left untouched');
     }
     if (current.version === 2) return withCategories(current, true);
     const state = current as State;
     return {
-      ...(current.version === 5 ? {} : settings(true)),
+      ...((current.version ?? 0) >= 5 ? {} : settings(true)),
       ...state,
-      version: 5,
+      version: 6,
+      focusSession: state.focusSession ?? null,
+      focusHistory: state.focusHistory ?? [],
       allowlist: state.allowlist ?? [],
       // Categories added by an update get their default, existing choices stay.
       categories: { ...defaultCategories(), ...state.categories },

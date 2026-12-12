@@ -17,15 +17,15 @@ export function Button({ children, onClick, quiet, type = 'button' }: {
   type?: 'button' | 'submit';
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | false>(false);
   const click = async () => {
     if (!onClick) return;
     setBusy(true);
     setFailed(false);
     try {
       await onClick();
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      setFailed(e instanceof Error && e.message ? e.message : 'Failed, retry');
     } finally {
       setBusy(false);
     }
@@ -39,7 +39,7 @@ export function Button({ children, onClick, quiet, type = 'button' }: {
         quiet ? 'border border-line bg-transparent' : 'bg-accent text-white'
       }`}
     >
-      {failed ? 'Failed, retry' : children}
+      {failed || children}
     </button>
   );
 }

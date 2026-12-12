@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { browser } from 'wxt/browser';
 import { Button, Card, PrivateWindowsNotice } from '../../src/components/ui';
 import { formatDelay } from '../../src/features/protection';
-import { send, useData, type Summary, type UrlInfo } from '../../src/ui/api';
+import { useNow, send, useData, type Summary, type UrlInfo } from '../../src/ui/api';
 
 async function load() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -48,6 +48,18 @@ function CurrentSite({ url, info, reload }: { url: string; info: UrlInfo; reload
   );
 }
 
+function FocusLine({ focus }: { focus: NonNullable<Summary['focus']> }) {
+  const now = useNow();
+  const left = focus.endsAt === null ? focus.remainingMs : Math.max(0, focus.endsAt - now);
+  const minutes = Math.ceil(left / 60_000);
+  return (
+    <Card>
+      <div className="font-semibold">Focus session{focus.paused ? ' (paused)' : ''}</div>
+      <div className="text-muted">{minutes} min left · {focus.categories.join(', ')}</div>
+    </Card>
+  );
+}
+
 export default function App() {
   const { data, error, reload } = useData(useCallback(load, []));
 
@@ -57,9 +69,9 @@ export default function App() {
         <h1 className="text-sm font-bold tracking-[0.2em]">HOLDFLOW</h1>
         {data && (
           <span className="rounded-full border border-line px-2 py-0.5 text-xs text-good">
-            {data.summary.protectionMode === 'protected'
-              ? `Protected · ${formatDelay(data.summary.removalDelayMinutes)}`
-              : 'Normal mode'}
+            {data.summary.protectionMode === 'normal'
+              ? 'Normal mode'
+              : `${data.summary.protectionMode === 'strict' ? 'Strict' : 'Protected'} · ${formatDelay(data.summary.removalDelayMinutes)}`}
           </span>
         )}
       </header>
@@ -76,6 +88,7 @@ export default function App() {
               window.close();
             }}>Finish setup</Button>
           )}
+          {data.summary.focus && <FocusLine focus={data.summary.focus} />}
           <Card><CurrentSite url={data.url} info={data.info} reload={reload} /></Card>
           <Card>
             <div className="flex justify-between">

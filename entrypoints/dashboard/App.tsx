@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { send, useData, type DashboardState } from '../../src/ui/api';
-import { Blocklists, Exceptions, MySites, Overview, Settings } from './pages';
+import { Blocklists, Exceptions, Focus, MySites, Overview, Settings } from './pages';
 
 const PAGES = {
   overview: ['Overview', Overview],
   blocklists: ['Blocklists', Blocklists],
   sites: ['My sites', MySites],
+  focus: ['Focus', Focus],
   exceptions: ['Exceptions', Exceptions],
   settings: ['Settings', Settings],
 } as const;
@@ -52,6 +53,11 @@ export default function App() {
         <h1 className="text-2xl font-semibold">{title}</h1>
         {error && <p role="alert" className="text-danger">Could not reach your settings. Restart Firefox and try again.</p>}
         {!data && !error && <p className="text-muted">Loading…</p>}
+        {data?.locked && (
+          <p role="status" className="rounded-xl border border-line p-3 text-muted">
+            Strict focus session running: unblocking is locked until it ends.
+          </p>
+        )}
         {data && <Page state={data} reload={reload} />}
       </main>
     </div>
