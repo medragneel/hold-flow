@@ -28,6 +28,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Generate WXT types (.wxt is not committed)
+        run: npx wxt prepare
 
       - name: Download, merge and validate lists
         id: update
