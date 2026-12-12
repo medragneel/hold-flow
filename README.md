@@ -1,4 +1,4 @@
-# HOLDFLOW v0.9 (beta)
+# HOLDFLOW 1.0
 
 ## First-time setup
 1. Copy BlockX's `icon.png` to `public/`.

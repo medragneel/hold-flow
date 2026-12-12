@@ -8,6 +8,7 @@ const REQUIRED = ['public/blocklists/adult.txt', 'public/icon.png'];
 
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
+  zip: { excludeSources: ['store/**', 'lists/backup/**', 'node_modules/**', '.output/**'] },
   vite: () => ({ plugins: [tailwindcss()] }),
   hooks: {
     'build:before': () => {
